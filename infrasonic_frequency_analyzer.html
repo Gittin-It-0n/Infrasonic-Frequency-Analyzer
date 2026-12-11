@@ -1,0 +1,1927 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Infrasonic Frequency Analyzer v2.0 — Hardened Bioacoustics Pipeline</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <style>
+    :root { color-scheme: dark; }
+    body {
+      font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background-color: #0b0f17;
+      color: #e2e8f0;
+    }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace; }
+    canvas { display: block; width: 100%; }
+    .tab-btn.active {
+      background-color: #1e293b;
+      color: #f8fafc;
+      border-color: #f59e0b;
+    }
+    .custom-scroll::-webkit-scrollbar { width: 8px; height: 8px; }
+    .custom-scroll::-webkit-scrollbar-track { background: #0f172a; }
+    .custom-scroll::-webkit-scrollbar-thumb { background: #334155; border-radius: 4px; }
+    .custom-scroll::-webkit-scrollbar-thumb:hover { background: #475569; }
+    input[type="range"] { accent-color: #f59e0b; }
+    audio { color-scheme: dark; height: 34px; }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col selection:bg-amber-500/30 selection:text-amber-200">
+  <div id="toast-container" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm pointer-events-none"></div>
+
+  <!-- Header -->
+  <header class="border-b border-slate-800/90 bg-slate-950/90 backdrop-blur sticky top-0 z-30">
+    <div class="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3 min-w-0">
+        <div class="w-9 h-9 rounded-lg bg-gradient-to-br from-amber-500 to-rose-600 flex items-center justify-center shadow-lg shadow-amber-500/10 shrink-0">
+          <svg class="w-5 h-5 text-slate-950" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M2 12h2l2-7 3 14 3-10 2 5 2-3 2 1h4" />
+          </svg>
+        </div>
+        <div class="min-w-0">
+          <div class="flex items-center gap-2 flex-wrap">
+            <h1 class="text-base sm:text-lg font-semibold tracking-tight text-slate-100 truncate">Infrasonic Frequency Analyzer</h1>
+            <span class="text-[11px] mono px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">v2.0 • float32 • MFCC</span>
+          </div>
+          <p id="source-subtitle" class="text-xs text-slate-400 truncate">Loaded: AfricanForestElephants_synthetic.wav (2000 Hz, 18.0 s)</p>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <label for="wav-upload" class="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 transition">
+          <svg class="w-3.5 h-3.5 text-amber-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          Load WAV / Audio
+        </label>
+        <input id="wav-upload" type="file" accept=".wav,audio/*" class="hidden" />
+
+        <select id="preset-select" aria-label="Synthetic bioacoustic preset" class="px-2.5 py-1.5 rounded-lg text-xs bg-slate-900 border border-slate-700 text-slate-200 focus:outline-none focus:border-amber-500">
+          <option value="elephant">Sample: African Forest Elephant (2 kHz)</option>
+          <option value="crocodile">Sample: Saltwater Crocodile Bellow (2 kHz)</option>
+          <option value="dual_subject">Sample: 2 Subjects (70 dB vs 90 dB Test)</option>
+        </select>
+
+        <button id="run-btn" type="button" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-amber-500 hover:bg-amber-400 text-slate-950 transition shadow-sm">
+          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+          Run Pipeline
+        </button>
+
+        <button id="export-csv-btn" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition">
+          <svg class="w-3.5 h-3.5 text-emerald-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          Export CSV
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 py-4 flex flex-col gap-4">
+    <div id="drop-overlay" class="hidden fixed inset-0 z-40 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-6 pointer-events-none">
+      <div class="border-2 border-dashed border-amber-400 rounded-2xl p-10 text-center max-w-md bg-slate-900/90">
+        <p class="text-lg font-semibold text-amber-300">Drop WAV Audio or XML .conf File</p>
+        <p class="text-xs text-slate-400 mt-2">RIFF/WAVE files are parsed directly into float32 at their native sample rate for DSP analysis; playback uses HTML5 &lt;audio&gt; WAV Blobs.</p>
+      </div>
+    </div>
+
+    <!-- KPI Telemetry Strip -->
+    <section class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+      <div class="rounded-xl bg-slate-900/90 border border-slate-800 p-3">
+        <div class="text-[11px] uppercase tracking-wider text-slate-400">Sample Rate / Nyquist</div>
+        <div id="kpi-fs" class="text-base font-semibold mono text-slate-100 mt-0.5">—</div>
+        <div id="kpi-nyquist" class="text-[11px] text-slate-400 mono">Nyquist: —</div>
+      </div>
+      <div class="rounded-xl bg-slate-900/90 border border-slate-800 p-3">
+        <div class="text-[11px] uppercase tracking-wider text-slate-400">Duration / Precision</div>
+        <div id="kpi-duration" class="text-base font-semibold mono text-slate-100 mt-0.5">—</div>
+        <div id="kpi-mem" class="text-[11px] text-slate-400 mono">float32 • SOS IIR</div>
+      </div>
+      <div class="rounded-xl bg-slate-900/90 border border-slate-800 p-3">
+        <div class="text-[11px] uppercase tracking-wider text-slate-400">Mean Pitch (F0)</div>
+        <div id="kpi-f0" class="text-base font-semibold mono text-rose-400 mt-0.5">—</div>
+        <div id="kpi-centroid" class="text-[11px] text-slate-400 mono">Centroid: —</div>
+      </div>
+      <div class="rounded-xl bg-slate-900/90 border border-slate-800 p-3">
+        <div class="text-[11px] uppercase tracking-wider text-slate-400">Centroid Drift (p-val)</div>
+        <div id="kpi-pval" class="text-base font-semibold mono text-amber-400 mt-0.5">—</div>
+        <div id="kpi-r2" class="text-[11px] text-slate-400 mono">R²: —</div>
+      </div>
+      <div class="rounded-xl bg-slate-900/90 border border-slate-800 p-3 col-span-2 sm:col-span-1">
+        <div class="text-[11px] uppercase tracking-wider text-slate-400">MFCC Ward Clusters</div>
+        <div id="kpi-clusters" class="text-base font-semibold mono text-emerald-400 mt-0.5">—</div>
+        <div id="kpi-status" class="text-[11px] text-slate-400 mono">Ready</div>
+      </div>
+    </section>
+
+    <!-- Navigation Tabs (Legacy Phase 4 Energy Tracking removed) -->
+    <nav class="flex items-center gap-1.5 overflow-x-auto pb-1 border-b border-slate-800" role="tablist">
+      <button type="button" data-tab="spectrograms" class="tab-btn active px-3.5 py-2 rounded-t-lg text-xs font-medium border-b-2 border-transparent text-slate-400 hover:text-slate-100 whitespace-nowrap transition">Spectrograms</button>
+      <button type="button" data-tab="waveforms" class="tab-btn px-3.5 py-2 rounded-t-lg text-xs font-medium border-b-2 border-transparent text-slate-400 hover:text-slate-100 whitespace-nowrap transition">Waveforms &amp; Playback</button>
+      <button type="button" data-tab="analytics" class="tab-btn px-3.5 py-2 rounded-t-lg text-xs font-medium border-b-2 border-transparent text-slate-400 hover:text-slate-100 whitespace-nowrap transition">MFCC Clusters &amp; Pitch</button>
+      <button type="button" data-tab="matrix" class="tab-btn px-3.5 py-2 rounded-t-lg text-xs font-medium border-b-2 border-transparent text-slate-400 hover:text-slate-100 whitespace-nowrap transition">Spectral Matrix</button>
+      <button type="button" data-tab="config" class="tab-btn px-3.5 py-2 rounded-t-lg text-xs font-medium border-b-2 border-transparent text-slate-400 hover:text-slate-100 whitespace-nowrap transition">Config (XML)</button>
+    </nav>
+
+    <!-- TAB 1: SPECTROGRAMS -->
+    <section id="panel-spectrograms" class="tab-panel flex flex-col gap-3">
+      <div class="flex flex-wrap items-center justify-between gap-3 bg-slate-900/80 border border-slate-800 rounded-xl p-3">
+        <div class="flex flex-wrap items-center gap-4 text-xs">
+          <label class="flex items-center gap-2 text-slate-300">
+            <span>Max Freq:</span>
+            <input id="spec-max-hz" type="range" min="50" max="1000" step="25" value="500" class="w-24" />
+            <span id="spec-max-hz-val" class="mono text-amber-300 w-14">500 Hz</span>
+          </label>
+          <label class="flex items-center gap-2 text-slate-300">
+            <span>Floor:</span>
+            <input id="spec-db-min" type="range" min="-120" max="-20" step="5" value="-95" class="w-20" />
+            <span id="spec-db-min-val" class="mono text-slate-300 w-14">-95 dB</span>
+          </label>
+          <label class="flex items-center gap-2 text-slate-300">
+            <span>Ceiling:</span>
+            <input id="spec-db-max" type="range" min="-60" max="10" step="5" value="-15" class="w-20" />
+            <span id="spec-db-max-val" class="mono text-slate-300 w-14">-15 dB</span>
+          </label>
+        </div>
+        <div class="flex items-center gap-3">
+          <div id="spec-hover-readout" class="text-xs mono text-slate-400 bg-slate-950 px-2.5 py-1 rounded border border-slate-800">Hover spectrogram to inspect</div>
+          <button id="dl-spec-btn" type="button" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition">Save PNG</button>
+        </div>
+      </div>
+
+      <div class="rounded-xl bg-slate-900/70 border border-slate-800 p-3 flex flex-col gap-3">
+        <div>
+          <div class="flex items-center justify-between mb-1">
+            <span class="text-xs font-semibold text-slate-200">Track 1: Unfiltered Control (Raw float32 Baseline)</span>
+            <span class="text-[11px] mono text-slate-400">Inferno • 10·log₁₀(Sxx + 1e-10)</span>
+          </div>
+          <div class="relative rounded-lg overflow-hidden border border-slate-800 bg-black h-48 sm:h-52">
+            <canvas id="canvas-spec-1" class="h-full"></canvas>
+          </div>
+        </div>
+
+        <div>
+          <div class="flex items-center justify-between mb-1">
+            <span class="text-xs font-semibold text-sky-300">Track 2: Zero-Phase Butterworth SOS IIR Low-Pass Filter</span>
+            <span id="spec-t2-label" class="text-[11px] mono text-slate-400">Order 8 • Cutoff: 330 Hz</span>
+          </div>
+          <div class="relative rounded-lg overflow-hidden border border-slate-800 bg-black h-48 sm:h-52">
+            <canvas id="canvas-spec-2" class="h-full"></canvas>
+          </div>
+        </div>
+
+        <div>
+          <div class="flex items-center justify-between mb-1">
+            <span class="text-xs font-semibold text-rose-300">Track 3: Low-End Accentuation EQ (Overlap-Add FIR)</span>
+            <span class="text-[11px] mono text-slate-400">firwin2 • float32</span>
+          </div>
+          <div class="relative rounded-lg overflow-hidden border border-slate-800 bg-black h-48 sm:h-52">
+            <canvas id="canvas-spec-3" class="h-full"></canvas>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: WAVEFORMS & NATIVE HTML5 AUDIO PLAYBACK -->
+    <section id="panel-waveforms" class="tab-panel hidden flex flex-col gap-3">
+      <div class="flex flex-col gap-2.5 bg-slate-900/80 border border-slate-800 rounded-xl p-3">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="text-xs text-slate-400 font-medium">Load into HTML5 Player:</span>
+            <button type="button" data-play="1" class="play-track-btn px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 transition">Track 1 (Raw)</button>
+            <button type="button" data-play="2" class="play-track-btn px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 border border-sky-800/70 text-sky-300 transition">Track 2 (SOS LPF)</button>
+            <button type="button" data-play="3" class="play-track-btn px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 border border-rose-800/70 text-rose-300 transition">Track 3 (EQ)</button>
+          </div>
+          <div class="flex flex-wrap items-center gap-3 text-xs">
+            <label class="flex items-center gap-1.5 text-slate-300">
+              <span>WAV Header Rate:</span>
+              <select id="playback-speed" class="px-2 py-1 rounded bg-slate-950 border border-slate-700 mono text-amber-300 text-xs">
+                <option value="1">1× (Native fs WAV)</option>
+                <option value="4" selected>4× (Time-Compressed 4× fs)</option>
+                <option value="8">8× (Time-Compressed 8× fs)</option>
+                <option value="12">12× (Time-Compressed 12× fs)</option>
+              </select>
+            </label>
+            <button id="dl-wav-blob-btn" type="button" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700 transition">Download Track WAV</button>
+            <button id="dl-wave-btn" type="button" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition">Save PNG</button>
+          </div>
+        </div>
+        <div class="flex flex-wrap items-center gap-3 pt-2 border-t border-slate-800/80">
+          <audio id="native-audio-player" controls class="flex-1 min-w-[240px]"></audio>
+          <span id="audio-player-info" class="text-[11px] mono text-slate-400">HTML5 &lt;audio&gt; WAV Blob (bypasses AudioContext resampling)</span>
+        </div>
+      </div>
+
+      <div class="rounded-xl bg-slate-900/70 border border-slate-800 p-3 flex flex-col gap-3">
+        <div class="flex items-center justify-between">
+          <span class="text-xs text-slate-400">Comparative Validation Diagnostic (float32 Normalized Amplitude)</span>
+          <span id="wave-hover-readout" class="text-xs mono text-slate-400">Hover waveform to inspect sample</span>
+        </div>
+        <div class="relative rounded-lg overflow-hidden border border-slate-800 bg-slate-950 h-40">
+          <canvas id="canvas-wave-1" class="h-full"></canvas>
+        </div>
+        <div class="relative rounded-lg overflow-hidden border border-slate-800 bg-slate-950 h-40">
+          <canvas id="canvas-wave-2" class="h-full"></canvas>
+        </div>
+        <div class="relative rounded-lg overflow-hidden border border-slate-800 bg-slate-950 h-40">
+          <canvas id="canvas-wave-3" class="h-full"></canvas>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: AMPLITUDE-INVARIANT MFCC CLUSTERS & PITCH CONTOUR -->
+    <section id="panel-analytics" class="tab-panel hidden flex flex-col gap-4">
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div class="rounded-xl bg-slate-900/80 border border-slate-800 p-4 flex flex-col gap-3">
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <h2 class="text-sm font-semibold text-slate-100">MFCC Spectral-Shape PCA &amp; Ward Clusters</h2>
+              <p class="text-xs text-slate-400">Amplitude-invariant MFCC 1–12 (C0 dropped, RMS-normalized frames)</p>
+            </div>
+            <div class="flex items-center gap-2 text-[11px] mono">
+              <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-amber-400"></span>C1</span>
+              <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-sky-400"></span>C2</span>
+              <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-emerald-400"></span>C3</span>
+            </div>
+          </div>
+          <div class="relative rounded-lg overflow-hidden border border-slate-800 bg-slate-950 h-72">
+            <canvas id="canvas-pca" class="h-full"></canvas>
+          </div>
+          <div id="pca-summary" class="text-xs text-slate-400 mono"></div>
+        </div>
+
+        <div class="rounded-xl bg-slate-900/80 border border-slate-800 p-4 flex flex-col gap-3">
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <h2 class="text-sm font-semibold text-slate-100">Pitch Contour (F0) &amp; Spectral Centroid Drift</h2>
+              <p class="text-xs text-slate-400">Autocorrelation F0 (rose) &amp; Spectral Centroid + OLS trend (amber)</p>
+            </div>
+            <span id="drift-badge" class="text-[11px] mono px-2 py-0.5 rounded bg-slate-800 text-slate-300">—</span>
+          </div>
+          <div class="relative rounded-lg overflow-hidden border border-slate-800 bg-slate-950 h-72">
+            <canvas id="canvas-drift" class="h-full"></canvas>
+          </div>
+          <div id="drift-summary" class="text-xs text-slate-400 mono"></div>
+        </div>
+      </div>
+
+      <!-- Cluster MFCC Fingerprint Comparison -->
+      <div class="rounded-xl bg-slate-900/80 border border-slate-800 p-4 flex flex-col gap-2">
+        <div class="flex items-center justify-between">
+          <div>
+            <h2 class="text-sm font-semibold text-slate-100">Cluster Spectral-Shape Fingerprints (Mean Z-Scored MFCC 1–12)</h2>
+            <p class="text-xs text-slate-400">Distinct cepstral profiles separate vocalization types/subjects independent of recording loudness</p>
+          </div>
+        </div>
+        <div class="relative rounded-lg overflow-hidden border border-slate-800 bg-slate-950 h-56">
+          <canvas id="canvas-mfcc-profiles" class="h-full"></canvas>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: SPECTRAL SHAPE MATRIX -->
+    <section id="panel-matrix" class="tab-panel hidden flex flex-col gap-3">
+      <div class="flex flex-wrap items-center justify-between gap-2 bg-slate-900/80 border border-slate-800 rounded-xl p-3">
+        <div class="text-xs text-slate-300">
+          <span id="matrix-row-count" class="font-semibold mono text-amber-300">0</span> 1-second windows ×
+          <span id="matrix-col-count" class="font-semibold mono text-amber-300">0</span> spectral-shape &amp; clustering columns
+        </div>
+        <button id="export-csv-btn-2" type="button" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-slate-950 transition">Download Spectral CSV</button>
+      </div>
+      <div class="rounded-xl bg-slate-900/80 border border-slate-800 overflow-hidden">
+        <div class="overflow-x-auto max-h-[520px] custom-scroll">
+          <table id="matrix-table" class="w-full text-left border-collapse text-xs mono">
+            <thead id="matrix-thead" class="bg-slate-950 sticky top-0 z-10 text-slate-300 border-b border-slate-800"></thead>
+            <tbody id="matrix-tbody" class="divide-y divide-slate-800/70 text-slate-300"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 5: CONFIG (bioacoustics.conf XML) -->
+    <section id="panel-config" class="tab-panel hidden flex flex-col gap-4">
+      <div class="flex flex-wrap items-center justify-between gap-2 bg-slate-900/80 border border-slate-800 rounded-xl p-3">
+        <div class="text-xs text-slate-300">Hardened XML parser blocks <span class="mono text-rose-300">&lt;!DOCTYPE&gt;</span> / <span class="mono text-rose-300">&lt;!ENTITY&gt;</span> bombs and sanitizes export filenames.</div>
+        <div class="flex flex-wrap items-center gap-2">
+          <label for="xml-upload" class="cursor-pointer px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 transition">Import .conf XML</label>
+          <input id="xml-upload" type="file" accept=".conf,.xml,text/xml,application/xml" class="hidden" />
+          <button id="export-xml-btn" type="button" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 transition">Export .conf XML</button>
+          <button id="reset-cfg-btn" type="button" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 border border-slate-700 text-amber-300 transition">Reset Defaults</button>
+          <button id="apply-cfg-btn" type="button" class="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-amber-500 hover:bg-amber-400 text-slate-950 transition">Apply &amp; Re-Run</button>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div class="rounded-xl bg-slate-900/80 border border-slate-800 p-4 flex flex-col gap-4">
+          <h2 class="text-sm font-semibold text-slate-100">Core DSP &amp; Spectral Clustering Parameters</h2>
+          <div class="grid grid-cols-2 gap-3 text-xs">
+            <label class="flex flex-col gap-1">
+              <span class="text-slate-400">Output Base Name</span>
+              <input id="cfg-output-base" type="text" class="px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 mono text-slate-100" />
+            </label>
+            <label class="flex flex-col gap-1">
+              <span class="text-slate-400">SOS LPF Cutoff (Hz)</span>
+              <input id="cfg-lpf" type="number" min="10" max="20000" step="5" class="px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 mono text-slate-100" />
+            </label>
+            <label class="flex flex-col gap-1">
+              <span class="text-slate-400">Butterworth Order</span>
+              <select id="cfg-lpf-order" class="px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 mono text-slate-100">
+                <option value="4">4th Order (2 SOS)</option>
+                <option value="6">6th Order (3 SOS)</option>
+                <option value="8" selected>8th Order (4 SOS)</option>
+                <option value="10">10th Order (5 SOS)</option>
+              </select>
+            </label>
+            <label class="flex flex-col gap-1">
+              <span class="text-slate-400">FFT Window Length</span>
+              <select id="cfg-wl" class="px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 mono text-slate-100">
+                <option value="128">128</option>
+                <option value="256">256</option>
+                <option value="512">512</option>
+                <option value="1024">1024</option>
+                <option value="2048">2048</option>
+              </select>
+            </label>
+            <label class="flex flex-col gap-1">
+              <span class="text-slate-400">Window Function</span>
+              <select id="cfg-wtype" class="px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 mono text-slate-100">
+                <option value="blackman">blackman</option>
+                <option value="hann">hann</option>
+                <option value="hamming">hamming</option>
+                <option value="rectangular">rectangular</option>
+              </select>
+            </label>
+            <label class="flex flex-col gap-1">
+              <span class="text-slate-400">STFT Overlap (<span id="cfg-overlap-val" class="mono text-amber-300">0.875</span>)</span>
+              <input id="cfg-overlap" type="range" min="0" max="0.9375" step="0.0625" value="0.875" class="mt-2" />
+            </label>
+          </div>
+
+          <div class="pt-2 border-t border-slate-800">
+            <div class="flex items-center justify-between mb-1.5">
+              <span class="text-xs font-semibold text-slate-200">Filter Transfer Functions (dB vs Hz)</span>
+              <span class="text-[11px] mono text-slate-400">
+                <span class="text-sky-400">SOS LPF</span> • <span class="text-rose-400">Track 3 EQ</span>
+              </span>
+            </div>
+            <div class="relative rounded-lg overflow-hidden border border-slate-800 bg-slate-950 h-52">
+              <canvas id="canvas-bode" class="h-full"></canvas>
+            </div>
+          </div>
+        </div>
+
+        <div class="rounded-xl bg-slate-900/80 border border-slate-800 p-4 flex flex-col gap-2">
+          <div class="flex items-center justify-between">
+            <h2 class="text-sm font-semibold text-slate-100">bioacoustics.conf (v2.0 XML Source)</h2>
+            <span class="text-[11px] text-slate-400">Dynamic <span class="mono text-amber-300">Nyquist</span> resolution</span>
+          </div>
+          <textarea id="cfg-xml-textarea" spellcheck="false" class="flex-1 min-h-[360px] w-full p-3 rounded-lg bg-slate-950 border border-slate-700 text-xs mono text-emerald-300 leading-relaxed focus:outline-none focus:border-amber-500 custom-scroll"></textarea>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="border-t border-slate-800/80 py-3 px-4 text-center text-[11px] text-slate-500">
+    Infrasonic-Frequency-Analyzer v2.0 • MIT License • float32 SOS IIR &amp; Overlap-Add FIR • Amplitude-Invariant MFCC Clustering
+  </footer>
+
+  <script>
+    (function () {
+      'use strict';
+
+      const MAX_XML_BYTES = 262144;
+      const DEFAULT_XML = `<?xml version="1.0" encoding="UTF-8"?>
+<bioacoustics_config>
+    <io>
+        <input_wav>AfricanForestElephants.wav</input_wav>
+        <output_base>AfricanForestElephants_v2_analysis</output_base>
+    </io>
+
+    <fft>
+        <window_length>512</window_length>
+        <window_type>blackman</window_type>
+        <overlap>0.875</overlap>
+    </fft>
+
+    <low_pass_filter>
+        <frequency_hz>330</frequency_hz>
+        <order>8</order>
+    </low_pass_filter>
+
+    <infrasonic_eq>
+        <stage frequency="0" gain="3" />
+        <stage frequency="5" gain="3" />
+        <stage frequency="20" gain="3" />
+        <stage frequency="40" gain="2" />
+        <stage frequency="60" gain="1" />
+        <stage frequency="100" gain="0.5" />
+        <stage frequency="140" gain="-1" />
+        <stage frequency="160" gain="-2" />
+        <stage frequency="180" gain="-3" />
+        <stage frequency="250" gain="-40" />
+        <stage frequency="Nyquist" gain="-80" />
+    </infrasonic_eq>
+
+
+    <spectral_clustering>
+        <n_mfcc>12</n_mfcc>
+        <n_mels>24</n_mels>
+        <max_freq_hz>500</max_freq_hz>
+        <n_clusters>3</n_clusters>
+        <f0_min_hz>5</f0_min_hz>
+        <f0_max_hz>120</f0_max_hz>
+    </spectral_clustering>
+</bioacoustics_config>`;
+
+      const state = {
+        fileName: 'AfricanForestElephants_synthetic.wav',
+        fs: 2000,
+        rawSignal: null,
+        xmlText: DEFAULT_XML,
+        cfg: null,
+        tracks: { t1: null, t2: null, t3: null },
+        spectrograms: { s1: null, s2: null, s3: null },
+        features: [],
+        columns: [],
+        pca: null,
+        drift: null,
+        clusterProfiles: null,
+        activeTab: 'spectrograms',
+        specMaxHz: 500,
+        specDbMin: -95,
+        specDbMax: -15,
+        activeTrackNum: 3,
+        activeBlobUrl: null
+      };
+
+      function showToast(message, type) {
+        const container = document.getElementById('toast-container');
+        if (!container) return;
+        const el = document.createElement('div');
+        const colors = {
+          info: 'bg-slate-800 border-slate-600 text-slate-100',
+          success: 'bg-emerald-950/95 border-emerald-600/70 text-emerald-200',
+          error: 'bg-rose-950/95 border-rose-600/70 text-rose-200'
+        };
+        el.className = `pointer-events-auto px-3.5 py-2.5 rounded-lg border text-xs shadow-xl transition-all duration-200 ${colors[type || 'info']}`;
+        el.textContent = message;
+        container.appendChild(el);
+        setTimeout(() => {
+          el.style.opacity = '0';
+          setTimeout(() => el.remove(), 220);
+        }, 3200);
+      }
+
+      function sanitizeOutputBase(name) {
+        const base = (name || 'bioacoustics_v2').split(/[\\/]/).pop() || 'bioacoustics_v2';
+        const clean = base.replace(/[^a-zA-Z0-9._-]/g, '_').replace(/^\.+/, '');
+        return clean || 'bioacoustics_v2';
+      }
+
+      // =========================================================================
+      // HARDENED XML PARSER (Blocks DOCTYPE/ENTITY XML Bombs + Size Cap)
+      // =========================================================================
+      function parseXmlConfig(xmlStr, fs) {
+        if (typeof xmlStr !== 'string' || xmlStr.length > MAX_XML_BYTES) {
+          throw new Error('XML config exceeds 256 KB safety ceiling.');
+        }
+        if (/<!\s*(DOCTYPE|ENTITY)\b/i.test(xmlStr)) {
+          throw new Error('Security block: <!DOCTYPE> / <!ENTITY> declarations are disallowed.');
+        }
+        const doc = new DOMParser().parseFromString(xmlStr, 'application/xml');
+        if (doc.querySelector('parsererror')) {
+          throw new Error('Invalid XML syntax in bioacoustics.conf');
+        }
+        const nyquist = fs / 2.0;
+        const getText = (sel, fallback) => {
+          const n = doc.querySelector(sel);
+          return n && n.textContent ? n.textContent.trim() : fallback;
+        };
+
+        const output_base = sanitizeOutputBase(getText('io > output_base', 'bioacoustics_v2'));
+        const wl_size = Math.max(64, parseInt(getText('fft > window_length', '512'), 10) || 512);
+        const window_type = getText('fft > window_type', 'blackman').toLowerCase();
+        const overlap = Math.min(0.95, Math.max(0, parseFloat(getText('fft > overlap', '0.875')) || 0.875));
+        const lpf_cutoff = Math.max(1, parseFloat(getText('low_pass_filter > frequency_hz', '330')) || 330);
+        const lpf_order = Math.max(2, Math.min(12, parseInt(getText('low_pass_filter > order', '8'), 10) || 8));
+
+        const parseStages = (selector, valAttr) => {
+          const pairs = [];
+          doc.querySelectorAll(selector).forEach((el) => {
+            const fStr = (el.getAttribute('frequency') || '0').trim();
+            const f = fStr.toLowerCase() === 'nyquist' ? nyquist : Math.min(nyquist, Math.max(0, parseFloat(fStr) || 0));
+            pairs.push({ f, v: parseFloat(el.getAttribute(valAttr)) || 0 });
+          });
+          pairs.sort((a, b) => a.f - b.f);
+          if (!pairs.length) return { freqs: [0, nyquist], vals: [0, 0] };
+          if (pairs[0].f > 0) pairs.unshift({ f: 0, v: pairs[0].v });
+          if (pairs[pairs.length - 1].f < nyquist) pairs.push({ f: nyquist, v: pairs[pairs.length - 1].v });
+          return { freqs: pairs.map((p) => p.f), vals: pairs.map((p) => p.v) };
+        };
+
+        const eq = parseStages('infrasonic_eq > stage', 'gain');
+
+        const n_mfcc = Math.max(4, Math.min(20, parseInt(getText('spectral_clustering > n_mfcc', '12'), 10) || 12));
+        const n_mels = Math.max(n_mfcc + 4, parseInt(getText('spectral_clustering > n_mels', '24'), 10) || 24);
+        const max_freq_hz = Math.min(nyquist, parseFloat(getText('spectral_clustering > max_freq_hz', '500')) || 500);
+        const n_clusters = Math.max(2, Math.min(6, parseInt(getText('spectral_clustering > n_clusters', '3'), 10) || 3));
+        const f0_min_hz = Math.max(1, parseFloat(getText('spectral_clustering > f0_min_hz', '5')) || 5);
+        const f0_max_hz = Math.min(nyquist, parseFloat(getText('spectral_clustering > f0_max_hz', '120')) || 120);
+
+        return {
+          output_base, wl_size, window_type, overlap, lpf_cutoff, lpf_order,
+          eq_freqs: eq.freqs, eq_gains: eq.vals,
+          n_mfcc, n_mels, max_freq_hz, n_clusters, f0_min_hz, f0_max_hz
+        };
+      }
+
+      function syncGuiFromXml(xmlStr) {
+        try {
+          const cfg = parseXmlConfig(xmlStr, state.fs);
+          document.getElementById('cfg-output-base').value = cfg.output_base;
+          document.getElementById('cfg-lpf').value = cfg.lpf_cutoff;
+          document.getElementById('cfg-lpf-order').value = String(cfg.lpf_order);
+          document.getElementById('cfg-wl').value = String(cfg.wl_size);
+          document.getElementById('cfg-wtype').value = cfg.window_type;
+          document.getElementById('cfg-overlap').value = String(cfg.overlap);
+          document.getElementById('cfg-overlap-val').textContent = cfg.overlap.toFixed(3);
+          document.getElementById('cfg-xml-textarea').value = xmlStr;
+        } catch (e) {}
+      }
+
+      function updateXmlTag(xmlStr, parentTag, childTag, newValue) {
+        const re = new RegExp(`(<${parentTag}>[\\s\\S]*?<${childTag}>)([^<]*)(</${childTag}>)`);
+        return re.test(xmlStr) ? xmlStr.replace(re, `$1${newValue}$3`) : xmlStr;
+      }
+
+      // =========================================================================
+      // NATIVE RIFF/WAVE PARSER (float32) & WAV BLOB ENCODER FOR HTML5 <audio>
+      // =========================================================================
+      function parseWavBuffer(arrayBuffer) {
+        const view = new DataView(arrayBuffer);
+        if (view.byteLength < 44) return null;
+        const readStr = (off, len) => {
+          let s = '';
+          for (let i = 0; i < len; i++) s += String.fromCharCode(view.getUint8(off + i));
+          return s;
+        };
+        if (readStr(0, 4) !== 'RIFF' || readStr(8, 4) !== 'WAVE') return null;
+
+        let offset = 12, audioFormat = 1, numChannels = 1, sampleRate = 2000, bitsPerSample = 16;
+        let dataOffset = -1, dataSize = 0;
+        while (offset + 8 <= view.byteLength) {
+          const chunkId = readStr(offset, 4);
+          const chunkSize = view.getUint32(offset + 4, true);
+          if (chunkId === 'fmt ') {
+            audioFormat = view.getUint16(offset + 8, true);
+            numChannels = view.getUint16(offset + 10, true);
+            sampleRate = view.getUint32(offset + 12, true);
+            bitsPerSample = view.getUint16(offset + 22, true);
+          } else if (chunkId === 'data') {
+            dataOffset = offset + 8;
+            dataSize = Math.min(chunkSize, view.byteLength - dataOffset);
+            break;
+          }
+          offset += 8 + chunkSize + (chunkSize % 2);
+        }
+        if (dataOffset < 0 || (audioFormat !== 1 && audioFormat !== 3)) return null;
+
+        const frameSize = (bitsPerSample / 8) * numChannels;
+        const numFrames = Math.floor(dataSize / frameSize);
+        const samples = new Float32Array(numFrames);
+
+        for (let i = 0; i < numFrames; i++) {
+          const pos = dataOffset + i * frameSize;
+          let v = 0;
+          if (audioFormat === 3 && bitsPerSample === 32) v = view.getFloat32(pos, true);
+          else if (audioFormat === 3 && bitsPerSample === 64) v = view.getFloat64(pos, true);
+          else if (bitsPerSample === 8) v = (view.getUint8(pos) - 128) / 128.0;
+          else if (bitsPerSample === 16) v = view.getInt16(pos, true) / 32768.0;
+          else if (bitsPerSample === 24) {
+            let val = view.getUint8(pos) | (view.getUint8(pos + 1) << 8) | (view.getUint8(pos + 2) << 16);
+            if (val & 0x800000) val |= ~0xffffff;
+            v = val / 8388608.0;
+          } else if (bitsPerSample === 32) v = view.getInt32(pos, true) / 2147483648.0;
+          samples[i] = Number.isFinite(v) ? v : 0;
+        }
+        return { samples, fs: sampleRate };
+      }
+
+      // Encode Float32Array to standard 16-bit PCM WAV Blob for native HTML5 <audio> playback
+      function encodeWavBlob(float32Data, headerSampleRate) {
+        const numSamples = float32Data.length;
+        const buffer = new ArrayBuffer(44 + numSamples * 2);
+        const view = new DataView(buffer);
+        const writeStr = (off, str) => {
+          for (let i = 0; i < str.length; i++) view.setUint8(off + i, str.charCodeAt(i));
+        };
+        const sr = Math.max(1000, Math.round(headerSampleRate));
+        writeStr(0, 'RIFF');
+        view.setUint32(4, 36 + numSamples * 2, true);
+        writeStr(8, 'WAVE');
+        writeStr(12, 'fmt ');
+        view.setUint32(16, 16, true);
+        view.setUint16(20, 1, true);
+        view.setUint16(22, 1, true);
+        view.setUint32(24, sr, true);
+        view.setUint32(28, sr * 2, true);
+        view.setUint16(32, 2, true);
+        view.setUint16(34, 16, true);
+        writeStr(36, 'data');
+        view.setUint32(40, numSamples * 2, true);
+
+        let peak = 1e-4;
+        for (let i = 0; i < numSamples; i++) {
+          const a = Math.abs(float32Data[i]);
+          if (a > peak) peak = a;
+        }
+        const gain = 0.88 / peak;
+        for (let i = 0; i < numSamples; i++) {
+          const s = Math.max(-1, Math.min(1, float32Data[i] * gain));
+          view.setInt16(44 + i * 2, s < 0 ? s * 32768 : s * 32767, true);
+        }
+        return new Blob([buffer], { type: 'audio/wav' });
+      }
+
+      // =========================================================================
+      // SYNTHETIC BIOACOUSTIC PRESETS (float32)
+      // =========================================================================
+      function mulberry32(seed) {
+        let a = seed >>> 0;
+        return function () {
+          a |= 0; a = (a + 0x6d2b79f5) | 0;
+          let t = Math.imul(a ^ (a >>> 15), 1 | a);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+
+      function generateSyntheticPreset(presetKey) {
+        const fs = 2000;
+        const durationSec = presetKey === 'crocodile' ? 16 : 18;
+        const fileName = presetKey === 'elephant'
+          ? 'AfricanForestElephants_synthetic.wav'
+          : presetKey === 'crocodile'
+            ? 'CrocodylusPorosus_synthetic.wav'
+            : 'DualSubject_70dB_vs_90dB_test.wav';
+
+        const N = fs * durationSec;
+        const sig = new Float32Array(N);
+        const rand = mulberry32(presetKey === 'elephant' ? 4219 : presetKey === 'crocodile' ? 7713 : 5150);
+        const gaussian = () => Math.sqrt(-2.0 * Math.log(Math.max(1e-9, rand()))) * Math.cos(2.0 * Math.PI * rand());
+
+        if (presetKey === 'elephant') {
+          const rumbles = [
+            { t0: 2.0, dur: 3.4, f0: 16.0, amp: 0.42, phase: 0 },
+            { t0: 8.2, dur: 4.1, f0: 14.5, amp: 0.56, phase: 0 },
+            { t0: 13.8, dur: 2.8, f0: 18.0, amp: 0.38, phase: 0 }
+          ];
+          let insectPhase = 0;
+          for (let i = 0; i < N; i++) {
+            const t = i / fs;
+            let val = 0.015 * gaussian() + 0.022 * Math.sin(2 * Math.PI * 8.2 * t);
+            insectPhase += (2 * Math.PI * (410 + 28 * Math.sin(2 * Math.PI * 2.5 * t))) / fs;
+            if ((t > 4.5 && t < 7.5) || (t > 11.5 && t < 13.5)) {
+              val += 0.14 * Math.max(0, Math.sin(Math.PI * (t % 1.0))) * Math.sin(insectPhase);
+            }
+            for (const r of rumbles) {
+              if (t >= r.t0 && t <= r.t0 + r.dur) {
+                const u = Math.max(0, Math.min(1, (t - r.t0) / r.dur));
+                const env = Math.pow(Math.max(0, Math.sin(Math.PI * u)), 1.4);
+                const fInst = r.f0 * (1.0 + 0.12 * Math.sin(Math.PI * u));
+                r.phase += (2 * Math.PI * fInst) / fs;
+                val += r.amp * env * (Math.sin(r.phase) + 0.52 * Math.sin(2 * r.phase + 0.4) + 0.24 * Math.sin(3 * r.phase + 1.1) + 0.10 * Math.sin(4 * r.phase));
+              }
+            }
+            sig[i] = Math.max(-0.98, Math.min(0.98, val));
+          }
+        } else if (presetKey === 'crocodile') {
+          const pulses = [
+            { t0: 1.5, dur: 2.5, f0: 18.0, amp: 0.38, phase: 0 },
+            { t0: 5.5, dur: 3.5, f0: 12.5, amp: 0.55, phase: 0 },
+            { t0: 10.5, dur: 3.8, f0: 21.0, amp: 0.48, phase: 0 }
+          ];
+          for (let i = 0; i < N; i++) {
+            const t = i / fs;
+            let val = 0.018 * gaussian() + 0.08 * Math.sin(2 * Math.PI * 375 * t);
+            for (const p of pulses) {
+              if (t >= p.t0 && t <= p.t0 + p.dur) {
+                const u = Math.max(0, Math.min(1, (t - p.t0) / p.dur));
+                const env = Math.max(0, Math.sin(Math.PI * u));
+                const mod = 0.65 + 0.35 * Math.sin(2 * Math.PI * 4.5 * t);
+                p.phase += (2 * Math.PI * p.f0) / fs;
+                val += p.amp * env * mod * (Math.sin(p.phase) + 0.65 * Math.sin(2.5 * p.phase) + 0.35 * Math.sin(4.0 * p.phase));
+              }
+            }
+            sig[i] = Math.max(-0.98, Math.min(0.98, val));
+          }
+        } else {
+          // Red-Team Amplitude-Invariance Proof:
+          // Subject A (16 Hz + 32 Hz + 48 Hz) at 90 dB (amp 0.72) AND 70 dB (amp 0.072) -> same MFCC cluster!
+          // Subject B (42 Hz + 84 Hz + 126 Hz) at 80 dB (amp 0.35) -> distinct MFCC cluster!
+          let pA = 0, pB = 0;
+          for (let i = 0; i < N; i++) {
+            const t = i / fs;
+            let val = 0.008 * gaussian();
+            pA += (2 * Math.PI * 16.0) / fs;
+            pB += (2 * Math.PI * 44.0) / fs;
+            if (t >= 1 && t < 5) {
+              val += 0.72 * (Math.sin(pA) + 0.55 * Math.sin(2 * pA) + 0.25 * Math.sin(3 * pA));
+            } else if (t >= 6 && t < 10) {
+              val += 0.35 * (Math.sin(pB) + 0.60 * Math.sin(2 * pB) + 0.30 * Math.sin(3 * pB));
+            } else if (t >= 11 && t < 15) {
+              val += 0.072 * (Math.sin(pA) + 0.55 * Math.sin(2 * pA) + 0.25 * Math.sin(3 * pA));
+            }
+            sig[i] = Math.max(-0.98, Math.min(0.98, val));
+          }
+        }
+        return { samples: sig, fs, fileName };
+      }
+
+      // =========================================================================
+      // DSP CORE: O(N) ZERO-PHASE BUTTERWORTH SOS IIR + OVERLAP-ADD FIR (float32)
+      // =========================================================================
+      function nextPow2(n) {
+        let p = 1;
+        while (p < n) p <<= 1;
+        return p;
+      }
+
+      function fftRadix2(re, im, inverse) {
+        const n = re.length;
+        for (let i = 1, j = 0; i < n; i++) {
+          let bit = n >> 1;
+          for (; j & bit; bit >>= 1) j ^= bit;
+          j ^= bit;
+          if (i < j) {
+            let tmp = re[i]; re[i] = re[j]; re[j] = tmp;
+            tmp = im[i]; im[i] = im[j]; im[j] = tmp;
+          }
+        }
+        const sign = inverse ? 1 : -1;
+        for (let len = 2; len <= n; len <<= 1) {
+          const half = len >> 1;
+          const ang = (sign * 2 * Math.PI) / len;
+          const wLenRe = Math.cos(ang), wLenIm = Math.sin(ang);
+          for (let i = 0; i < n; i += len) {
+            let wRe = 1.0, wIm = 0.0;
+            for (let j = 0; j < half; j++) {
+              const uRe = re[i + j], uIm = im[i + j];
+              const vRe = re[i + j + half] * wRe - im[i + j + half] * wIm;
+              const vIm = re[i + j + half] * wIm + im[i + j + half] * wRe;
+              re[i + j] = uRe + vRe; im[i + j] = uIm + vIm;
+              re[i + j + half] = uRe - vRe; im[i + j + half] = uIm - vIm;
+              const nextWRe = wRe * wLenRe - wIm * wLenIm;
+              wIm = wRe * wLenIm + wIm * wLenRe;
+              wRe = nextWRe;
+            }
+          }
+        }
+        if (inverse) {
+          for (let i = 0; i < n; i++) { re[i] /= n; im[i] /= n; }
+        }
+      }
+
+      // Design N-th order Butterworth LPF as cascaded Second-Order Sections (SOS)
+      function designButterworthSOS(order, cutoffHz, fs) {
+        const nyq = fs / 2.0;
+        const fc = Math.max(0.5, Math.min(nyq * 0.98, cutoffHz));
+        const K = Math.tan((Math.PI * fc) / fs);
+        const K2 = K * K;
+        const sections = [];
+        const pairs = Math.floor(order / 2);
+        for (let k = 0; k < pairs; k++) {
+          const theta = (Math.PI * (2 * k + 1)) / (2 * order);
+          const qInv = 2 * Math.sin(theta); // 1/Q for Butterworth pole pair
+          const norm = 1.0 / (1.0 + qInv * K + K2);
+          sections.push({
+            b0: K2 * norm,
+            b1: 2 * K2 * norm,
+            b2: K2 * norm,
+            a1: 2 * (K2 - 1) * norm,
+            a2: (1 - qInv * K + K2) * norm
+          });
+        }
+        return sections;
+      }
+
+      // Zero-phase forward-backward SOS IIR filter (matches scipy.signal.sosfiltfilt) in O(N) time, O(1) extra memory
+      function sosLowpassFilter(data, fs, cutoffHz, order) {
+        if (cutoffHz >= (fs / 2) * 0.98) return new Float32Array(data);
+        const sections = designButterworthSOS(order, cutoffHz, fs);
+        const n = data.length;
+        const out = new Float32Array(data);
+
+        const applyPass = (arr, reverse) => {
+          for (const s of sections) {
+            let z1 = 0, z2 = 0;
+            if (!reverse) {
+              for (let i = 0; i < n; i++) {
+                const x = arr[i];
+                const y = s.b0 * x + z1;
+                z1 = s.b1 * x - s.a1 * y + z2;
+                z2 = s.b2 * x - s.a2 * y;
+                arr[i] = y;
+              }
+            } else {
+              for (let i = n - 1; i >= 0; i--) {
+                const x = arr[i];
+                const y = s.b0 * x + z1;
+                z1 = s.b1 * x - s.a1 * y + z2;
+                z2 = s.b2 * x - s.a2 * y;
+                arr[i] = y;
+              }
+            }
+          }
+        };
+        applyPass(out, false);
+        applyPass(out, true);
+        return out;
+      }
+
+      function makeWindow(type, N) {
+        const w = new Float32Array(N);
+        if (N <= 1) { w[0] = 1; return w; }
+        const denom = N - 1;
+        for (let i = 0; i < N; i++) {
+          const x = (2 * Math.PI * i) / denom;
+          if (type === 'blackman') w[i] = 0.42 - 0.5 * Math.cos(x) + 0.08 * Math.cos(2 * x);
+          else if (type === 'hann' || type === 'hanning') w[i] = 0.5 * (1 - Math.cos(x));
+          else if (type === 'hamming') w[i] = 0.54 - 0.46 * Math.cos(x);
+          else w[i] = 1.0;
+        }
+        return w;
+      }
+
+      function interp1D(xs, ys, x) {
+        if (x <= xs[0]) return ys[0];
+        const last = xs.length - 1;
+        if (x >= xs[last]) return ys[last];
+        let lo = 0, hi = last;
+        while (hi - lo > 1) {
+          const mid = (lo + hi) >> 1;
+          if (xs[mid] <= x) lo = mid; else hi = mid;
+        }
+        const span = xs[hi] - xs[lo];
+        return span <= 0 ? ys[lo] : ys[lo] + ((x - xs[lo]) / span) * (ys[hi] - ys[lo]);
+      }
+
+      function firwin2(numtaps, freqs, linearGains, fs, windowType) {
+        const nyq = fs / 2.0;
+        const nfreqs = 1 + nextPow2(Math.max(numtaps, 512));
+        const fftLen = 2 * (nfreqs - 1);
+        const re = new Float64Array(fftLen);
+        const im = new Float64Array(fftLen);
+        const shift = -0.5 * Math.PI * (numtaps - 1);
+        for (let k = 0; k < nfreqs; k++) {
+          const normF = k / (nfreqs - 1);
+          const g = interp1D(freqs, linearGains, normF * nyq);
+          const phase = shift * normF;
+          const r = g * Math.cos(phase), i = g * Math.sin(phase);
+          re[k] = r; im[k] = i;
+          if (k > 0 && k < nfreqs - 1) { re[fftLen - k] = r; im[fftLen - k] = -i; }
+        }
+        fftRadix2(re, im, true);
+        const win = makeWindow(windowType, numtaps);
+        const b = new Float32Array(numtaps);
+        for (let i = 0; i < numtaps; i++) b[i] = re[i] * win[i];
+        return b;
+      }
+
+      // Overlap-Add FIR convolution returning centered 'same' float32 array (bounded block memory)
+      function firOverlapAdd(b, x) {
+        const nx = x.length, nb = b.length;
+        const halfLag = nb >> 1;
+        const out = new Float32Array(nx);
+        const blockLen = nextPow2(Math.max(nb * 4, 2048));
+        const step = blockLen - nb + 1;
+
+        const hRe = new Float64Array(blockLen);
+        const hIm = new Float64Array(blockLen);
+        for (let i = 0; i < nb; i++) hRe[i] = b[i];
+        fftRadix2(hRe, hIm, false);
+
+        const xRe = new Float64Array(blockLen);
+        const xIm = new Float64Array(blockLen);
+        for (let pos = 0; pos < nx; pos += step) {
+          xRe.fill(0); xIm.fill(0);
+          const segLen = Math.min(step, nx - pos);
+          for (let i = 0; i < segLen; i++) xRe[i] = x[pos + i];
+          fftRadix2(xRe, xIm, false);
+          for (let i = 0; i < blockLen; i++) {
+            const tr = xRe[i] * hRe[i] - xIm[i] * hIm[i];
+            const ti = xRe[i] * hIm[i] + xIm[i] * hRe[i];
+            xRe[i] = tr; xIm[i] = ti;
+          }
+          fftRadix2(xRe, xIm, true);
+          for (let i = 0; i < blockLen; i++) {
+            const dst = pos + i - halfLag;
+            if (dst >= 0 && dst < nx) out[dst] += xRe[i];
+          }
+        }
+        return out;
+      }
+
+      function computeSpectrogram(data, fs, nperseg, windowType, overlap) {
+        const noverlap = Math.min(nperseg - 1, Math.floor(nperseg * overlap));
+        const hop = Math.max(1, nperseg - noverlap);
+        const nfft = nextPow2(nperseg);
+        const win = makeWindow(windowType, nperseg);
+        let winEnergy = 0;
+        for (let i = 0; i < nperseg; i++) winEnergy += win[i] * win[i];
+        const scale = 1.0 / (fs * Math.max(1e-12, winEnergy));
+
+        const nFrames = Math.max(1, Math.floor((data.length - nperseg) / hop) + 1);
+        const nBins = (nfft >> 1) + 1;
+        const freqs = new Float32Array(nBins);
+        for (let k = 0; k < nBins; k++) freqs[k] = (k * fs) / nfft;
+        const times = new Float32Array(nFrames);
+        const SxxDb = new Float32Array(nFrames * nBins);
+        const re = new Float64Array(nfft), im = new Float64Array(nfft);
+
+        for (let f = 0; f < nFrames; f++) {
+          const start = f * hop;
+          times[f] = (start + nperseg / 2) / fs;
+          re.fill(0); im.fill(0);
+          const end = Math.min(nperseg, data.length - start);
+          for (let i = 0; i < end; i++) re[i] = data[start + i] * win[i];
+          fftRadix2(re, im, false);
+          const base = f * nBins;
+          for (let k = 0; k < nBins; k++) {
+            let pwr = (re[k] * re[k] + im[k] * im[k]) * scale;
+            if (k > 0 && k < nBins - 1) pwr *= 2.0;
+            SxxDb[base + k] = 10.0 * Math.log10(pwr + 1e-10);
+          }
+        }
+        return { freqs, times, SxxDb, nFrames, nBins };
+      }
+
+      // =========================================================================
+      // AMPLITUDE-INVARIANT SPECTRAL SHAPE ENGINE (MFCC 1..12 + F0 + CENTROID)
+      // =========================================================================
+      function buildMelFilterbank(nfft, fs, nMels, fMin, fMax) {
+        const hzToMel = (hz) => 2595.0 * Math.log10(1.0 + hz / 700.0);
+        const melToHz = (mel) => 700.0 * (Math.pow(10.0, mel / 2595.0) - 1.0);
+        const nBins = (nfft >> 1) + 1;
+        const mMin = hzToMel(fMin), mMax = hzToMel(fMax);
+        const hzPts = new Float64Array(nMels + 2);
+        for (let i = 0; i < nMels + 2; i++) {
+          hzPts[i] = melToHz(mMin + (i / (nMels + 1)) * (mMax - mMin));
+        }
+        const fb = [];
+        for (let m = 0; m < nMels; m++) {
+          const row = new Float32Array(nBins);
+          let area = 0;
+          const fL = hzPts[m], fC = hzPts[m + 1], fR = hzPts[m + 2];
+          for (let k = 0; k < nBins; k++) {
+            const f = (k * fs) / nfft;
+            const up = (f - fL) / Math.max(1e-9, fC - fL);
+            const down = (fR - f) / Math.max(1e-9, fR - fC);
+            const w = Math.max(0, Math.min(up, down));
+            row[k] = w;
+            area += w;
+          }
+          if (area > 0) for (let k = 0; k < nBins; k++) row[k] /= area;
+          fb.push(row);
+        }
+        return fb;
+      }
+
+      function dctType2Ortho(vec) {
+        const N = vec.length;
+        const out = new Float64Array(N);
+        const s0 = Math.sqrt(1 / N), s1 = Math.sqrt(2 / N);
+        for (let k = 0; k < N; k++) {
+          let sum = 0;
+          for (let n = 0; n < N; n++) {
+            sum += vec[n] * Math.cos((Math.PI * k * (2 * n + 1)) / (2 * N));
+          }
+          out[k] = sum * (k === 0 ? s0 : s1);
+        }
+        return out;
+      }
+
+      function estimateF0Autocorr(seg, fs, fMin, fMax) {
+        const n = seg.length;
+        let mean = 0;
+        for (let i = 0; i < n; i++) mean += seg[i];
+        mean /= n;
+        let energy = 0;
+        const nfft = nextPow2(2 * n);
+        const re = new Float64Array(nfft), im = new Float64Array(nfft);
+        for (let i = 0; i < n; i++) {
+          const v = seg[i] - mean;
+          re[i] = v;
+          energy += v * v;
+        }
+        if (energy < 1e-10) return 0;
+        const minLag = Math.max(1, Math.floor(fs / fMax));
+        const maxLag = Math.min(n - 1, Math.floor(fs / fMin));
+        if (maxLag <= minLag) return 0;
+
+        fftRadix2(re, im, false);
+        for (let i = 0; i < nfft; i++) {
+          re[i] = re[i] * re[i] + im[i] * im[i];
+          im[i] = 0;
+        }
+        fftRadix2(re, im, true);
+        let bestVal = -Infinity, bestLag = minLag;
+        for (let lag = minLag; lag <= maxLag; lag++) {
+          if (re[lag] > bestVal) { bestVal = re[lag]; bestLag = lag; }
+        }
+        return (bestVal / energy) >= 0.15 ? fs / bestLag : 0;
+      }
+
+      function extractSpectralShapeFeatures(track3, fs, cfg) {
+        const durSec = Math.floor(track3.length / fs);
+        if (durSec <= 0) return [];
+        const nSeg = Math.floor(fs);
+        const nfft = nextPow2(nSeg);
+        const nBins = (nfft >> 1) + 1;
+        const win = makeWindow(cfg.window_type, nSeg);
+        const melFb = buildMelFilterbank(nfft, fs, cfg.n_mels, 0, cfg.max_freq_hz);
+        const freqs = new Float64Array(nBins);
+        for (let k = 0; k < nBins; k++) freqs[k] = (k * fs) / nfft;
+
+        const re = new Float64Array(nfft), im = new Float64Array(nfft);
+        const rows = [];
+
+        for (let t = 0; t < durSec; t++) {
+          const start = t * nSeg;
+          const seg = track3.subarray(start, start + nSeg);
+          if (seg.length < nSeg) break;
+
+          // Frame RMS normalization -> strict amplitude invariance (70 dB == 90 dB)
+          let sq = 0;
+          for (let i = 0; i < nSeg; i++) sq += seg[i] * seg[i];
+          const rms = Math.sqrt(sq / nSeg);
+          const invRms = rms > 1e-8 ? 1.0 / rms : 1.0;
+
+          re.fill(0); im.fill(0);
+          for (let i = 0; i < nSeg; i++) re[i] = seg[i] * invRms * win[i];
+          fftRadix2(re, im, false);
+
+          const pwr = new Float64Array(nBins);
+          let specSum = 1e-12;
+          for (let k = 0; k < nBins; k++) {
+            const p = re[k] * re[k] + im[k] * im[k];
+            pwr[k] = p;
+            if (freqs[k] <= cfg.max_freq_hz) specSum += p;
+          }
+
+          let centroid = 0;
+          for (let k = 0; k < nBins; k++) {
+            if (freqs[k] <= cfg.max_freq_hz) centroid += freqs[k] * (pwr[k] / specSum);
+          }
+          let bwVar = 0, cum = 0, rolloff = 0, rollFound = false;
+          for (let k = 0; k < nBins; k++) {
+            if (freqs[k] <= cfg.max_freq_hz) {
+              const pNorm = pwr[k] / specSum;
+              const d = freqs[k] - centroid;
+              bwVar += d * d * pNorm;
+              cum += pNorm;
+              if (!rollFound && cum >= 0.85) { rolloff = freqs[k]; rollFound = true; }
+            }
+          }
+          const bandwidth = Math.sqrt(bwVar);
+
+          // Log-Mel -> DCT-II -> Drop C0 (energy) -> MFCC 1..n_mfcc
+          const logMel = new Float64Array(cfg.n_mels);
+          for (let m = 0; m < cfg.n_mels; m++) {
+            let e = 0;
+            const filt = melFb[m];
+            for (let k = 0; k < nBins; k++) e += filt[k] * pwr[k];
+            logMel[m] = Math.log(Math.max(1e-10, e));
+          }
+          const ceps = dctType2Ortho(logMel);
+          const f0 = estimateF0Autocorr(seg, fs, cfg.f0_min_hz, cfg.f0_max_hz);
+
+          const row = {
+            timestamp_seconds: t,
+            sampling_rate_fs: fs,
+            f0_pitch_hz: f0,
+            spectral_centroid_hz: centroid,
+            spectral_bandwidth_hz: bandwidth,
+            spectral_rolloff85_hz: rolloff
+          };
+          for (let k = 1; k <= cfg.n_mfcc; k++) row[`mfcc_${k}`] = ceps[k];
+          rows.push(row);
+        }
+        return rows;
+      }
+
+      // =========================================================================
+      // PCA (JACOBI), WARD CLUSTERING & EXACT STUDENT-T OLS REGRESSION
+      // =========================================================================
+      function computePCA2D(X) {
+        const n = X.length, p = X[0].length;
+        const mean = new Float64Array(p), std = new Float64Array(p);
+        for (let j = 0; j < p; j++) {
+          let s = 0;
+          for (let i = 0; i < n; i++) s += X[i][j];
+          mean[j] = s / n;
+          let ss = 0;
+          for (let i = 0; i < n; i++) { const d = X[i][j] - mean[j]; ss += d * d; }
+          std[j] = n > 1 ? Math.sqrt(ss / (n - 1)) : 1.0;
+          if (std[j] === 0) std[j] = 1.0;
+        }
+        const Z = X.map((row) => row.map((v, j) => (v - mean[j]) / std[j]));
+        const G = Array.from({ length: p }, () => new Float64Array(p));
+        for (let a = 0; a < p; a++) {
+          for (let b = a; b < p; b++) {
+            let sum = 0;
+            for (let i = 0; i < n; i++) sum += Z[i][a] * Z[i][b];
+            G[a][b] = G[b][a] = sum;
+          }
+        }
+        const V = Array.from({ length: p }, (_, i) => { const r = new Float64Array(p); r[i] = 1; return r; });
+        for (let iter = 0; iter < 80; iter++) {
+          let maxVal = 0, r = 0, c = 1;
+          for (let i = 0; i < p; i++) for (let j = i + 1; j < p; j++) {
+            if (Math.abs(G[i][j]) > maxVal) { maxVal = Math.abs(G[i][j]); r = i; c = j; }
+          }
+          if (maxVal < 1e-12) break;
+          const theta = 0.5 * Math.atan2(2 * G[r][c], G[c][c] - G[r][r]);
+          const cs = Math.cos(theta), sn = Math.sin(theta);
+          const Grr = G[r][r], Gcc = G[c][c], Grc = G[r][c];
+          G[r][r] = cs * cs * Grr - 2 * sn * cs * Grc + sn * sn * Gcc;
+          G[c][c] = sn * sn * Grr + 2 * sn * cs * Grc + cs * cs * Gcc;
+          G[r][c] = G[c][r] = 0;
+          for (let k = 0; k < p; k++) {
+            if (k !== r && k !== c) {
+              const Gkr = G[k][r], Gkc = G[k][c];
+              G[k][r] = G[r][k] = cs * Gkr - sn * Gkc;
+              G[k][c] = G[c][k] = sn * Gkr + cs * Gkc;
+            }
+            const Vkr = V[k][r], Vkc = V[k][c];
+            V[k][r] = cs * Vkr - sn * Vkc;
+            V[k][c] = sn * Vkr + cs * Vkc;
+          }
+        }
+        const eig = Array.from({ length: p }, (_, i) => ({ val: Math.max(0, G[i][i]), vec: V.map((r) => r[i]) }))
+          .sort((a, b) => b.val - a.val);
+        const totalVar = eig.reduce((s, e) => s + e.val, 0) || 1;
+        const pc1 = new Float64Array(n), pc2 = new Float64Array(n);
+        for (let i = 0; i < n; i++) {
+          let s1 = 0, s2 = 0;
+          for (let j = 0; j < p; j++) {
+            s1 += Z[i][j] * eig[0].vec[j];
+            if (p > 1) s2 += Z[i][j] * eig[1].vec[j];
+          }
+          pc1[i] = s1; pc2[i] = s2;
+        }
+        return { Z, pc1, pc2, var1: eig[0].val / totalVar, var2: p > 1 ? eig[1].val / totalVar : 0 };
+      }
+
+      function wardCluster(Z, kTarget) {
+        const n = Z.length, k = Math.min(kTarget, n);
+        const clusters = Z.map((pt, idx) => ({ members: [idx], centroid: Float64Array.from(pt) }));
+        while (clusters.length > k) {
+          let bestDist = Infinity, bestI = 0, bestJ = 1;
+          for (let i = 0; i < clusters.length; i++) {
+            for (let j = i + 1; j < clusters.length; j++) {
+              const ni = clusters[i].members.length, nj = clusters[j].members.length;
+              let sq = 0;
+              for (let d = 0; d < clusters[i].centroid.length; d++) {
+                const diff = clusters[i].centroid[d] - clusters[j].centroid[d];
+                sq += diff * diff;
+              }
+              const cost = ((ni * nj) / (ni + nj)) * sq;
+              if (cost < bestDist) { bestDist = cost; bestI = i; bestJ = j; }
+            }
+          }
+          const ci = clusters[bestI], cj = clusters[bestJ];
+          const ni = ci.members.length, nj = cj.members.length;
+          const merged = new Float64Array(ci.centroid.length);
+          for (let d = 0; d < merged.length; d++) merged[d] = (ci.centroid[d] * ni + cj.centroid[d] * nj) / (ni + nj);
+          clusters[bestI] = { members: ci.members.concat(cj.members), centroid: merged };
+          clusters.splice(bestJ, 1);
+        }
+        const labels = new Int32Array(n);
+        clusters.forEach((c, idx) => c.members.forEach((m) => { labels[m] = idx + 1; }));
+        return { labels, centroids: clusters.map((c) => Array.from(c.centroid)) };
+      }
+
+      function logGamma(z) {
+        const p = [0.99999999999980993, 676.5203681218851, -1259.1392167224028, 771.32342877765313, -176.61502916214059, 12.507343278686905, -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7];
+        if (z < 0.5) return Math.log(Math.PI / Math.sin(Math.PI * z)) - logGamma(1 - z);
+        z -= 1;
+        let x = p[0];
+        for (let i = 1; i < 9; i++) x += p[i] / (z + i);
+        const t = z + 7.5;
+        return 0.5 * Math.log(2 * Math.PI) + (z + 0.5) * Math.log(t) - t + Math.log(x);
+      }
+      function betacf(a, b, x) {
+        let qab = a + b, qap = a + 1, qam = a - 1;
+        let c = 1, d = 1 - (qab * x) / qap;
+        if (Math.abs(d) < 1e-30) d = 1e-30;
+        d = 1 / d; let h = d;
+        for (let m = 1; m <= 200; m++) {
+          let m2 = 2 * m, aa = (m * (b - m) * x) / ((qam + m2) * (a + m2));
+          d = 1 + aa * d; if (Math.abs(d) < 1e-30) d = 1e-30;
+          c = 1 + aa / c; if (Math.abs(c) < 1e-30) c = 1e-30;
+          d = 1 / d; h *= d * c;
+          aa = (-(a + m) * (qab + m) * x) / ((a + m2) * (qap + m2));
+          d = 1 + aa * d; if (Math.abs(d) < 1e-30) d = 1e-30;
+          c = 1 + aa / c; if (Math.abs(c) < 1e-30) c = 1e-30;
+          d = 1 / d; const del = d * c; h *= del;
+          if (Math.abs(del - 1) < 3e-12) break;
+        }
+        return h;
+      }
+      function betai(a, b, x) {
+        if (x <= 0) return 0; if (x >= 1) return 1;
+        const bt = Math.exp(logGamma(a + b) - logGamma(a) - logGamma(b) + a * Math.log(x) + b * Math.log(1 - x));
+        return x < (a + 1) / (a + b + 2) ? (bt * betacf(a, b, x)) / a : 1 - (bt * betacf(b, a, 1 - x)) / b;
+      }
+      function linregress(xs, ys) {
+        const n = xs.length;
+        let sx = 0, sy = 0;
+        for (let i = 0; i < n; i++) { sx += xs[i]; sy += ys[i]; }
+        const mx = sx / n, my = sy / n;
+        let sxx = 0, syy = 0, sxy = 0;
+        for (let i = 0; i < n; i++) {
+          const dx = xs[i] - mx, dy = ys[i] - my;
+          sxx += dx * dx; syy += dy * dy; sxy += dx * dy;
+        }
+        if (sxx === 0) return { slope: 0, intercept: my, r: 0, r2: 0, pValue: 1.0 };
+        const slope = sxy / sxx, intercept = my - slope * mx;
+        const r = syy === 0 ? 0 : Math.max(-1, Math.min(1, sxy / Math.sqrt(sxx * syy)));
+        const r2 = r * r, df = n - 2;
+        let pValue = 1.0;
+        if (df > 0) pValue = Math.abs(r) >= 1 - 1e-15 ? 0 : betai(0.5 * df, 0.5, df / (df + (r * r * df) / (1 - r2)));
+        return { slope, intercept, r, r2, pValue };
+      }
+
+      // Inferno LUT
+      const INFERNO_STOPS = [[0,0,0,4],[0.13,27,12,65],[0.25,74,12,107],[0.38,120,28,109],[0.5,165,44,96],[0.63,207,68,70],[0.75,237,105,37],[0.88,251,155,6],[1,252,255,164]];
+      const INFERNO_LUT = new Uint8Array(256 * 3);
+      for (let i = 0; i < 256; i++) {
+        const t = i / 255; let idx = 0;
+        while (idx < INFERNO_STOPS.length - 2 && t > INFERNO_STOPS[idx + 1][0]) idx++;
+        const a = INFERNO_STOPS[idx], b = INFERNO_STOPS[idx + 1];
+        const f = (t - a[0]) / Math.max(1e-9, b[0] - a[0]);
+        INFERNO_LUT[i * 3] = Math.round(a[1] + f * (b[1] - a[1]));
+        INFERNO_LUT[i * 3 + 1] = Math.round(a[2] + f * (b[2] - a[2]));
+        INFERNO_LUT[i * 3 + 2] = Math.round(a[3] + f * (b[3] - a[3]));
+      }
+
+      // =========================================================================
+      // MAIN PIPELINE (v2.0: Phase 1 Ingestion -> Phase 2 DSP -> Phase 3 Specs -> Phase 4 MFCC Clustering)
+      // =========================================================================
+      function runPipeline() {
+        if (!state.rawSignal || !state.rawSignal.length) return;
+        const t0 = performance.now();
+        try {
+          state.cfg = parseXmlConfig(state.xmlText, state.fs);
+        } catch (err) {
+          showToast(err.message, 'error');
+          return;
+        }
+        const cfg = state.cfg, fs = state.fs, nyq = fs / 2.0;
+
+        const maxHzSlider = document.getElementById('spec-max-hz');
+        maxHzSlider.max = String(Math.round(nyq));
+        if (state.specMaxHz > nyq) {
+          state.specMaxHz = Math.min(500, Math.round(nyq));
+          maxHzSlider.value = String(state.specMaxHz);
+          document.getElementById('spec-max-hz-val').textContent = `${state.specMaxHz} Hz`;
+        }
+
+        // Phase 2: float32 Memory-Safe DSP Chains
+        const t1 = Float32Array.from(state.rawSignal, (v) => (Number.isFinite(v) ? v : 0));
+        const t2 = sosLowpassFilter(t1, fs, cfg.lpf_cutoff, cfg.lpf_order);
+
+        const eqLin = cfg.eq_gains.map((g) => Math.pow(10, g / 20.0));
+        const b3 = firwin2(cfg.wl_size | 1, cfg.eq_freqs, eqLin, fs, cfg.window_type);
+        const t3 = firOverlapAdd(b3, t1);
+
+        state.tracks = { t1, t2, t3 };
+
+        // Phase 3: Spectrograms
+        state.spectrograms = {
+          s1: computeSpectrogram(t1, fs, cfg.wl_size, cfg.window_type, cfg.overlap),
+          s2: computeSpectrogram(t2, fs, cfg.wl_size, cfg.window_type, cfg.overlap),
+          s3: computeSpectrogram(t3, fs, cfg.wl_size, cfg.window_type, cfg.overlap)
+        };
+
+        // Phase 4 (v2): Amplitude-Invariant MFCC Spectral Shape & Clustering
+        const rows = extractSpectralShapeFeatures(t3, fs, cfg);
+        const mfccCols = Array.from({ length: cfg.n_mfcc }, (_, i) => `mfcc_${i + 1}`);
+        state.pca = null;
+        state.drift = null;
+        state.clusterProfiles = null;
+
+        if (rows.length >= cfg.n_clusters && mfccCols.length >= 2) {
+          const X = rows.map((r) => mfccCols.map((c) => r[c]));
+          const pcaRes = computePCA2D(X);
+          const ward = wardCluster(pcaRes.Z, cfg.n_clusters);
+          rows.forEach((r, i) => {
+            r.PC1 = pcaRes.pc1[i];
+            r.PC2 = pcaRes.pc2[i];
+            r.spectral_shape_cluster = ward.labels[i];
+          });
+          state.pca = {
+            points: rows.map((r) => ({ t: r.timestamp_seconds, pc1: r.PC1, pc2: r.PC2, cluster: r.spectral_shape_cluster })),
+            var1: pcaRes.var1,
+            var2: pcaRes.var2
+          };
+          state.clusterProfiles = ward.centroids;
+        }
+
+        if (rows.length >= 5) {
+          const xs = rows.map((r) => r.timestamp_seconds);
+          const ys = rows.map((r) => r.spectral_centroid_hz);
+          const reg = linregress(xs, ys);
+          rows.forEach((r) => {
+            r.centroid_drift_r = reg.r;
+            r.centroid_drift_p_value = reg.pValue;
+          });
+          state.drift = { xs, ys, f0s: rows.map((r) => r.f0_pitch_hz), ...reg };
+        }
+
+        state.features = rows;
+        state.columns = rows.length ? Object.keys(rows[0]) : [];
+
+        const elapsed = Math.round(performance.now() - t0);
+        updateKPIs(elapsed);
+        loadTrackIntoAudioPlayer(state.activeTrackNum, false);
+        renderAllVisible();
+        renderMatrixTable();
+        document.getElementById('spec-t2-label').textContent = `Order ${cfg.lpf_order} • Cutoff: ${cfg.lpf_cutoff} Hz`;
+        document.getElementById('source-subtitle').textContent = `Loaded: ${state.fileName} (${fs} Hz, ${(t1.length / fs).toFixed(2)} s, ${t1.length.toLocaleString()} float32 samples)`;
+      }
+
+      function updateKPIs(elapsedMs) {
+        const fs = state.fs, dur = state.rawSignal.length / fs;
+        const mb = ((state.rawSignal.length * 4 * 3) / (1024 * 1024)).toFixed(2);
+        document.getElementById('kpi-fs').textContent = `${fs.toLocaleString()} Hz`;
+        document.getElementById('kpi-nyquist').textContent = `Nyquist: ${(fs / 2).toLocaleString()} Hz`;
+        document.getElementById('kpi-duration').textContent = `${dur.toFixed(2)} s`;
+        document.getElementById('kpi-mem').textContent = `float32 • ${mb} MB (3 tracks)`;
+
+        if (state.features.length) {
+          const voiced = state.features.filter((r) => r.f0_pitch_hz > 0);
+          const meanF0 = voiced.length ? voiced.reduce((s, r) => s + r.f0_pitch_hz, 0) / voiced.length : 0;
+          const meanCent = state.features.reduce((s, r) => s + r.spectral_centroid_hz, 0) / state.features.length;
+          document.getElementById('kpi-f0').textContent = meanF0 > 0 ? `${meanF0.toFixed(1)} Hz` : 'Unvoiced';
+          document.getElementById('kpi-centroid').textContent = `Centroid: ${meanCent.toFixed(1)} Hz`;
+        } else {
+          document.getElementById('kpi-f0').textContent = '—';
+          document.getElementById('kpi-centroid').textContent = 'Audio < 1s';
+        }
+
+        if (state.drift) {
+          const pv = state.drift.pValue;
+          document.getElementById('kpi-pval').textContent = pv < 0.0001 ? pv.toExponential(2) : pv.toFixed(4);
+          document.getElementById('kpi-r2').textContent = `R²: ${state.drift.r2.toFixed(3)} (${state.drift.slope >= 0 ? '↑' : '↓'})`;
+          const badge = document.getElementById('drift-badge');
+          const sig = pv < 0.05;
+          badge.textContent = sig ? 'Significant (p < 0.05)' : 'Stable Centroid';
+          badge.className = `text-[11px] mono px-2 py-0.5 rounded ${sig ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40' : 'bg-slate-800 text-slate-300'}`;
+          document.getElementById('drift-summary').textContent = `Centroid slope = ${state.drift.slope.toFixed(2)} Hz/s | r = ${state.drift.r.toFixed(3)} | R² = ${state.drift.r2.toFixed(3)} | p = ${pv < 0.0001 ? pv.toExponential(2) : pv.toFixed(4)}`;
+        } else {
+          document.getElementById('kpi-pval').textContent = 'N/A';
+          document.getElementById('kpi-r2').textContent = 'Need ≥ 5 s';
+        }
+
+        if (state.pca) {
+          const k = state.cfg.n_clusters;
+          const counts = new Array(k).fill(0);
+          state.pca.points.forEach((p) => { counts[p.cluster - 1]++; });
+          document.getElementById('kpi-clusters').textContent = counts.join(' / ');
+          document.getElementById('pca-summary').textContent = `MFCC 1–${state.cfg.n_mfcc} SVD variance — PC1: ${(state.pca.var1 * 100).toFixed(1)}% | PC2: ${(state.pca.var2 * 100).toFixed(1)}%`;
+        } else {
+          document.getElementById('kpi-clusters').textContent = 'N/A';
+        }
+        document.getElementById('kpi-status').textContent = `Computed in ${elapsedMs} ms`;
+      }
+
+      // =========================================================================
+      // NATIVE HTML5 <audio> WAV BLOB PLAYER (Zero Web Audio Resampling)
+      // =========================================================================
+      function loadTrackIntoAudioPlayer(trackNum, autoPlay) {
+        const data = state.tracks[`t${trackNum}`];
+        if (!data || !data.length) return;
+        state.activeTrackNum = trackNum;
+        const speed = parseFloat(document.getElementById('playback-speed').value) || 4;
+        const headerFs = Math.round(state.fs * speed);
+        const blob = encodeWavBlob(data, headerFs);
+        if (state.activeBlobUrl) URL.revokeObjectURL(state.activeBlobUrl);
+        state.activeBlobUrl = URL.createObjectURL(blob);
+
+        const player = document.getElementById('native-audio-player');
+        player.src = state.activeBlobUrl;
+        document.getElementById('audio-player-info').textContent = `Track ${trackNum} • 16-bit PCM WAV Blob @ ${headerFs.toLocaleString()} Hz (${speed}× speed)`;
+        if (autoPlay) {
+          player.play().catch(() => {});
+        }
+      }
+
+      // =========================================================================
+      // CANVAS RENDERING
+      // =========================================================================
+      function setupCanvas(canvas) {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const rect = canvas.getBoundingClientRect();
+        const w = Math.max(300, Math.round(rect.width)), h = Math.max(120, Math.round(rect.height));
+        if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+          canvas.width = Math.round(w * dpr);
+          canvas.height = Math.round(h * dpr);
+        }
+        const ctx = canvas.getContext('2d');
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        return { ctx, w, h };
+      }
+
+      function drawSpectrogram(canvas, spec) {
+        if (!spec || canvas.offsetParent === null) return;
+        const { ctx, w, h } = setupCanvas(canvas);
+        const padL = 52, padR = 54, padT = 10, padB = 24;
+        const plotW = Math.max(10, w - padL - padR), plotH = Math.max(10, h - padT - padB);
+        ctx.fillStyle = '#05070c'; ctx.fillRect(0, 0, w, h);
+
+        const maxHz = Math.min(state.specMaxHz, state.fs / 2);
+        let maxBin = 1;
+        for (let k = 0; k < spec.nBins; k++) if (spec.freqs[k] <= maxHz) maxBin = k;
+
+        const off = document.createElement('canvas');
+        off.width = Math.min(spec.nFrames, 1200);
+        off.height = maxBin + 1;
+        const octx = off.getContext('2d');
+        const img = octx.createImageData(off.width, off.height);
+        const d = img.data, dbMin = state.specDbMin, dbSpan = Math.max(1, state.specDbMax - dbMin);
+
+        for (let x = 0; x < off.width; x++) {
+          const fIdx = Math.min(spec.nFrames - 1, Math.floor((x / off.width) * spec.nFrames));
+          const base = fIdx * spec.nBins;
+          for (let y = 0; y < off.height; y++) {
+            const db = spec.SxxDb[base + (maxBin - y)];
+            const norm = Math.max(0, Math.min(1, (db - dbMin) / dbSpan));
+            const lutIdx = Math.round(norm * 255) * 3;
+            const p = (y * off.width + x) * 4;
+            d[p] = INFERNO_LUT[lutIdx]; d[p + 1] = INFERNO_LUT[lutIdx + 1]; d[p + 2] = INFERNO_LUT[lutIdx + 2]; d[p + 3] = 255;
+          }
+        }
+        octx.putImageData(img, 0, 0);
+        ctx.imageSmoothingEnabled = true;
+        ctx.drawImage(off, padL, padT, plotW, plotH);
+
+        ctx.strokeStyle = 'rgba(148,163,184,0.22)'; ctx.lineWidth = 1;
+        ctx.fillStyle = '#94a3b8'; ctx.font = '10px ui-monospace, monospace';
+        ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+        for (let i = 0; i <= 5; i++) {
+          const frac = i / 5, y = padT + frac * plotH;
+          ctx.fillText(`${Math.round(maxHz * (1 - frac))} Hz`, padL - 6, y);
+          ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(padL + plotW, y); ctx.stroke();
+        }
+        const totalDur = state.rawSignal.length / state.fs;
+        const xTicks = Math.min(10, Math.max(4, Math.floor(plotW / 80)));
+        ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+        for (let i = 0; i <= xTicks; i++) {
+          const frac = i / xTicks;
+          ctx.fillText(`${(totalDur * frac).toFixed(1)}s`, padL + frac * plotW, padT + plotH + 6);
+        }
+        const cbX = padL + plotW + 10, cbW = 10;
+        for (let y = 0; y < plotH; y++) {
+          const lutIdx = Math.round((1 - y / Math.max(1, plotH - 1)) * 255) * 3;
+          ctx.fillStyle = `rgb(${INFERNO_LUT[lutIdx]},${INFERNO_LUT[lutIdx + 1]},${INFERNO_LUT[lutIdx + 2]})`;
+          ctx.fillRect(cbX, padT + y, cbW, 1.5);
+        }
+        ctx.fillStyle = '#94a3b8'; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+        ctx.fillText(`${state.specDbMax}`, cbX + cbW + 4, padT);
+        ctx.textBaseline = 'bottom';
+        ctx.fillText(`${state.specDbMin}`, cbX + cbW + 4, padT + plotH);
+
+        canvas._plotBox = { padL, padT, plotW, plotH, maxHz, maxBin, spec };
+      }
+
+      function drawWaveform(canvas, data, title, color) {
+        if (!data || canvas.offsetParent === null) return;
+        const { ctx, w, h } = setupCanvas(canvas);
+        const padL = 54, padR = 16, padT = 22, padB = 22;
+        const plotW = Math.max(10, w - padL - padR), plotH = Math.max(10, h - padT - padB);
+        ctx.fillStyle = '#070b13'; ctx.fillRect(0, 0, w, h);
+
+        let maxAbs = 0.01;
+        for (let i = 0; i < data.length; i++) { const a = Math.abs(data[i]); if (a > maxAbs) maxAbs = a; }
+        maxAbs *= 1.08;
+        const midY = padT + plotH / 2;
+        ctx.strokeStyle = 'rgba(148,163,184,0.16)'; ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(padL, midY); ctx.lineTo(padL + plotW, midY);
+        ctx.moveTo(padL, padT); ctx.lineTo(padL + plotW, padT);
+        ctx.moveTo(padL, padT + plotH); ctx.lineTo(padL + plotW, padT + plotH);
+        ctx.stroke();
+
+        ctx.strokeStyle = color; ctx.lineWidth = 1.1; ctx.beginPath();
+        const spp = data.length / plotW;
+        for (let x = 0; x < plotW; x++) {
+          const s0 = Math.floor(x * spp), s1 = Math.min(data.length, Math.max(s0 + 1, Math.floor((x + 1) * spp)));
+          let mn = Infinity, mx = -Infinity;
+          for (let i = s0; i < s1; i++) { const v = data[i]; if (v < mn) mn = v; if (v > mx) mx = v; }
+          const y1 = midY - (mx / maxAbs) * (plotH / 2), y2 = midY - (mn / maxAbs) * (plotH / 2);
+          ctx.moveTo(padL + x + 0.5, y1); ctx.lineTo(padL + x + 0.5, Math.max(y1 + 0.8, y2));
+        }
+        ctx.stroke();
+
+        ctx.fillStyle = '#e2e8f0'; ctx.font = '600 11px Inter, system-ui, sans-serif';
+        ctx.textAlign = 'left'; ctx.textBaseline = 'top'; ctx.fillText(title, padL, 5);
+        ctx.fillStyle = '#94a3b8'; ctx.font = '10px ui-monospace, monospace';
+        ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+        ctx.fillText(`+${maxAbs.toFixed(2)}`, padL - 6, padT + 4);
+        ctx.fillText('0.00', padL - 6, midY);
+        ctx.fillText(`-${maxAbs.toFixed(2)}`, padL - 6, padT + plotH - 4);
+        const dur = data.length / state.fs;
+        ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+        for (let i = 0; i <= 6; i++) ctx.fillText(`${(dur * (i / 6)).toFixed(1)}s`, padL + (i / 6) * plotW, padT + plotH + 5);
+        canvas._waveBox = { padL, padT, plotW, plotH, data };
+      }
+
+      function drawPCAChart() {
+        const canvas = document.getElementById('canvas-pca');
+        if (!canvas || canvas.offsetParent === null) return;
+        const { ctx, w, h } = setupCanvas(canvas);
+        ctx.fillStyle = '#070b13'; ctx.fillRect(0, 0, w, h);
+        if (!state.pca) return;
+        const padL = 50, padR = 20, padT = 20, padB = 34;
+        const plotW = w - padL - padR, plotH = h - padT - padB;
+        const pts = state.pca.points;
+        let minX = Math.min(...pts.map((p) => p.pc1)), maxX = Math.max(...pts.map((p) => p.pc1));
+        let minY = Math.min(...pts.map((p) => p.pc2)), maxY = Math.max(...pts.map((p) => p.pc2));
+        const dx = Math.max(0.5, (maxX - minX) * 0.15), dy = Math.max(0.5, (maxY - minY) * 0.15);
+        minX -= dx; maxX += dx; minY -= dy; maxY += dy;
+        const mapX = (v) => padL + ((v - minX) / (maxX - minX)) * plotW;
+        const mapY = (v) => padT + plotH - ((v - minY) / (maxY - minY)) * plotH;
+
+        ctx.strokeStyle = 'rgba(148,163,184,0.22)'; ctx.lineWidth = 1;
+        if (minX < 0 && maxX > 0) { ctx.beginPath(); ctx.moveTo(mapX(0), padT); ctx.lineTo(mapX(0), padT + plotH); ctx.stroke(); }
+        if (minY < 0 && maxY > 0) { ctx.beginPath(); ctx.moveTo(padL, mapY(0)); ctx.lineTo(padL + plotW, mapY(0)); ctx.stroke(); }
+
+        const palette = ['#fbbf24', '#38bdf8', '#34d399', '#fb7185', '#a78bfa'];
+        pts.forEach((p) => {
+          const cx = mapX(p.pc1), cy = mapY(p.pc2);
+          ctx.fillStyle = palette[(p.cluster - 1) % palette.length];
+          ctx.beginPath(); ctx.arc(cx, cy, 5, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = '#cbd5e1'; ctx.font = '9px ui-monospace, monospace'; ctx.textAlign = 'left';
+          ctx.fillText(`${p.t}s`, cx + 7, cy + 3);
+        });
+        ctx.fillStyle = '#94a3b8'; ctx.font = '10px ui-monospace, monospace'; ctx.textAlign = 'center';
+        ctx.fillText(`PC1 (${(state.pca.var1 * 100).toFixed(1)}%)`, padL + plotW / 2, h - 10);
+        ctx.save(); ctx.translate(14, padT + plotH / 2); ctx.rotate(-Math.PI / 2);
+        ctx.fillText(`PC2 (${(state.pca.var2 * 100).toFixed(1)}%)`, 0, 0); ctx.restore();
+      }
+
+      function drawDriftChart() {
+        const canvas = document.getElementById('canvas-drift');
+        if (!canvas || canvas.offsetParent === null) return;
+        const { ctx, w, h } = setupCanvas(canvas);
+        ctx.fillStyle = '#070b13'; ctx.fillRect(0, 0, w, h);
+        if (!state.drift) return;
+        const padL = 56, padR = 20, padT = 20, padB = 34;
+        const plotW = w - padL - padR, plotH = h - padT - padB;
+        const { xs, ys, f0s, slope, intercept } = state.drift;
+        const maxX = Math.max(1, xs[xs.length - 1]);
+        const maxY = Math.max(50, ...ys, ...f0s) * 1.15;
+        const mapX = (v) => padL + (v / maxX) * plotW;
+        const mapY = (v) => padT + plotH - Math.max(0, v / maxY) * plotH;
+
+        ctx.strokeStyle = 'rgba(148,163,184,0.16)'; ctx.fillStyle = '#94a3b8';
+        ctx.font = '10px ui-monospace, monospace'; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+        for (let i = 0; i <= 4; i++) {
+          const frac = i / 4, y = padT + frac * plotH;
+          ctx.fillText(`${Math.round(maxY * (1 - frac))} Hz`, padL - 6, y);
+          ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(padL + plotW, y); ctx.stroke();
+        }
+
+        // F0 pitch contour line
+        ctx.strokeStyle = '#fb7185'; ctx.lineWidth = 1.8; ctx.beginPath();
+        let started = false;
+        xs.forEach((xv, i) => {
+          if (f0s[i] > 0) {
+            const px = mapX(xv), py = mapY(f0s[i]);
+            if (!started) { ctx.moveTo(px, py); started = true; } else ctx.lineTo(px, py);
+          } else started = false;
+        });
+        ctx.stroke();
+        ctx.fillStyle = '#fb7185';
+        xs.forEach((xv, i) => { if (f0s[i] > 0) { ctx.beginPath(); ctx.arc(mapX(xv), mapY(f0s[i]), 3, 0, Math.PI * 2); ctx.fill(); } });
+
+        // Centroid points + OLS trend
+        ctx.fillStyle = '#fbbf24';
+        xs.forEach((xv, i) => { ctx.beginPath(); ctx.arc(mapX(xv), mapY(ys[i]), 3.5, 0, Math.PI * 2); ctx.fill(); });
+        ctx.strokeStyle = '#f59e0b'; ctx.lineWidth = 2; ctx.setLineDash([5, 4]);
+        ctx.beginPath(); ctx.moveTo(mapX(0), mapY(intercept)); ctx.lineTo(mapX(maxX), mapY(intercept + slope * maxX)); ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.fillStyle = '#94a3b8'; ctx.textAlign = 'center';
+        ctx.fillText('Time (Seconds)', padL + plotW / 2, h - 10);
+      }
+
+      function drawMFCCProfiles() {
+        const canvas = document.getElementById('canvas-mfcc-profiles');
+        if (!canvas || canvas.offsetParent === null) return;
+        const { ctx, w, h } = setupCanvas(canvas);
+        ctx.fillStyle = '#070b13'; ctx.fillRect(0, 0, w, h);
+        if (!state.clusterProfiles || !state.clusterProfiles.length) return;
+
+        const padL = 44, padR = 16, padT = 16, padB = 28;
+        const plotW = w - padL - padR, plotH = h - padT - padB;
+        const nCoeff = state.clusterProfiles[0].length;
+        let maxAbs = 1.5;
+        state.clusterProfiles.forEach((c) => c.forEach((v) => { if (Math.abs(v) > maxAbs) maxAbs = Math.abs(v); }));
+        maxAbs *= 1.15;
+
+        const midY = padT + plotH / 2;
+        ctx.strokeStyle = 'rgba(148,163,184,0.22)'; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(padL, midY); ctx.lineTo(padL + plotW, midY); ctx.stroke();
+
+        const palette = ['#fbbf24', '#38bdf8', '#34d399', '#fb7185', '#a78bfa'];
+        const groupW = plotW / nCoeff;
+        const k = state.clusterProfiles.length;
+        const barW = Math.max(3, (groupW * 0.75) / k);
+
+        for (let m = 0; m < nCoeff; m++) {
+          const gx = padL + m * groupW + groupW * 0.125;
+          for (let ci = 0; ci < k; ci++) {
+            const val = state.clusterProfiles[ci][m];
+            const bh = (Math.abs(val) / maxAbs) * (plotH / 2);
+            ctx.fillStyle = palette[ci % palette.length];
+            ctx.fillRect(gx + ci * barW, val >= 0 ? midY - bh : midY, barW - 1, bh);
+          }
+          ctx.fillStyle = '#94a3b8'; ctx.font = '10px ui-monospace, monospace'; ctx.textAlign = 'center';
+          ctx.fillText(`C${m + 1}`, padL + (m + 0.5) * groupW, padT + plotH + 12);
+        }
+        ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+        ctx.fillText(`+${maxAbs.toFixed(1)}σ`, padL - 6, padT + 6);
+        ctx.fillText('0σ', padL - 6, midY);
+        ctx.fillText(`-${maxAbs.toFixed(1)}σ`, padL - 6, padT + plotH - 6);
+      }
+
+      function drawBodeChart() {
+        const canvas = document.getElementById('canvas-bode');
+        if (!canvas || canvas.offsetParent === null || !state.cfg) return;
+        const { ctx, w, h } = setupCanvas(canvas);
+        const padL = 48, padR = 16, padT = 14, padB = 26;
+        const plotW = w - padL - padR, plotH = h - padT - padB;
+        const cfg = state.cfg, maxF = Math.min(500, state.fs / 2), dbMin = -90, dbMax = 12;
+        ctx.fillStyle = '#070b13'; ctx.fillRect(0, 0, w, h);
+        const mapX = (f) => padL + (f / maxF) * plotW;
+        const mapY = (db) => padT + ((dbMax - Math.max(dbMin, Math.min(dbMax, db))) / (dbMax - dbMin)) * plotH;
+
+        ctx.strokeStyle = 'rgba(148,163,184,0.16)'; ctx.fillStyle = '#94a3b8';
+        ctx.font = '10px ui-monospace, monospace'; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+        [10, 0, -20, -40, -60, -80].forEach((db) => {
+          const y = mapY(db); ctx.fillText(`${db} dB`, padL - 5, y);
+          ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(padL + plotW, y); ctx.stroke();
+        });
+
+        // Butterworth SOS magnitude response (zero-phase = squared magnitude -> 2x rolloff dB)
+        ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 2; ctx.beginPath();
+        for (let px = 0; px <= plotW; px += 2) {
+          const f = (px / plotW) * maxF;
+          const ratio = f / Math.max(1, cfg.lpf_cutoff);
+          const magSq = 1.0 / (1.0 + Math.pow(ratio, 2 * cfg.lpf_order));
+          const db = 20 * Math.log10(Math.max(1e-5, magSq)); // sosfiltfilt applies filter twice
+          if (px === 0) ctx.moveTo(padL + px, mapY(db)); else ctx.lineTo(padL + px, mapY(db));
+        }
+        ctx.stroke();
+
+        const drawCurve = (freqs, dbs, col) => {
+          ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.beginPath();
+          for (let px = 0; px <= plotW; px += 2) {
+            const g = interp1D(freqs, dbs, (px / plotW) * maxF);
+            if (px === 0) ctx.moveTo(padL + px, mapY(g)); else ctx.lineTo(padL + px, mapY(g));
+          }
+          ctx.stroke();
+        };
+        drawCurve(cfg.eq_freqs, cfg.eq_gains, '#fb7185');
+
+        ctx.fillStyle = '#94a3b8'; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+        for (let i = 0; i <= 5; i++) { const f = (maxF * i) / 5; ctx.fillText(`${Math.round(f)} Hz`, mapX(f), padT + plotH + 6); }
+      }
+
+      function renderMatrixTable() {
+        const thead = document.getElementById('matrix-thead'), tbody = document.getElementById('matrix-tbody');
+        thead.innerHTML = ''; tbody.innerHTML = '';
+        document.getElementById('matrix-row-count').textContent = String(state.features.length);
+        document.getElementById('matrix-col-count').textContent = String(state.columns.length);
+        if (!state.features.length) return;
+        const trH = document.createElement('tr');
+        state.columns.forEach((col) => {
+          const th = document.createElement('th'); th.className = 'px-2.5 py-2 font-semibold whitespace-nowrap';
+          th.textContent = col; trH.appendChild(th);
+        });
+        thead.appendChild(trH);
+        const frag = document.createDocumentFragment();
+        state.features.forEach((row) => {
+          const tr = document.createElement('tr'); tr.className = 'hover:bg-slate-800/50';
+          state.columns.forEach((col) => {
+            const td = document.createElement('td'); td.className = 'px-2.5 py-1.5 whitespace-nowrap';
+            const v = row[col];
+            td.textContent = typeof v === 'number' ? (Number.isInteger(v) ? String(v) : v.toFixed(4)) : String(v ?? '');
+            tr.appendChild(td);
+          });
+          frag.appendChild(tr);
+        });
+        tbody.appendChild(frag);
+      }
+
+      function renderAllVisible() {
+        if (state.activeTab === 'spectrograms') {
+          drawSpectrogram(document.getElementById('canvas-spec-1'), state.spectrograms.s1);
+          drawSpectrogram(document.getElementById('canvas-spec-2'), state.spectrograms.s2);
+          drawSpectrogram(document.getElementById('canvas-spec-3'), state.spectrograms.s3);
+        } else if (state.activeTab === 'waveforms') {
+          drawWaveform(document.getElementById('canvas-wave-1'), state.tracks.t1, 'Track 1: Empirical Baseline (Raw float32)', '#e2e8f0');
+          drawWaveform(document.getElementById('canvas-wave-2'), state.tracks.t2, `Track 2: Zero-Phase SOS Butterworth LPF (Order ${state.cfg?.lpf_order || 8}, ${state.cfg?.lpf_cutoff || 330} Hz)`, '#38bdf8');
+          drawWaveform(document.getElementById('canvas-wave-3'), state.tracks.t3, 'Track 3: Biological Perception Model (Overlap-Add FIR EQ)', '#fb7185');
+        } else if (state.activeTab === 'analytics') {
+          drawPCAChart(); drawDriftChart(); drawMFCCProfiles();
+        } else if (state.activeTab === 'config') {
+          drawBodeChart();
+        }
+      }
+
+      function triggerDownload(blob, filename) {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a'); a.href = url; a.download = filename;
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+
+      function exportCSV() {
+        if (!state.features.length) { showToast('No spectral matrix to export.', 'error'); return; }
+        const csv = [state.columns.join(','), ...state.features.map((r) => state.columns.map((c) => r[c] ?? '').join(','))].join('\n');
+        const base = sanitizeOutputBase(state.cfg?.output_base);
+        triggerDownload(new Blob([csv], { type: 'text/csv;charset=utf-8' }), `${base}_spectral_shape.csv`);
+        showToast(`Exported ${base}_spectral_shape.csv`, 'success');
+      }
+
+      function exportStackedPNG(canvasIds, filename) {
+        const canvases = canvasIds.map((id) => document.getElementById(id)).filter((c) => c && c.offsetParent !== null && c.width > 0);
+        if (!canvases.length) return;
+        const maxW = Math.max(...canvases.map((c) => c.width));
+        const totalH = canvases.reduce((s, c) => s + c.height + 16, 16);
+        const out = document.createElement('canvas'); out.width = maxW; out.height = totalH;
+        const ctx = out.getContext('2d'); ctx.fillStyle = '#0b0f17'; ctx.fillRect(0, 0, maxW, totalH);
+        let y = 8;
+        canvases.forEach((c) => { ctx.drawImage(c, 0, y); y += c.height + 16; });
+        out.toBlob((blob) => { if (blob) { triggerDownload(blob, filename); showToast(`Saved ${filename}`, 'success'); } }, 'image/png');
+      }
+
+      async function handleFile(file) {
+        if (!file) return;
+        const lower = file.name.toLowerCase();
+        if (lower.endsWith('.conf') || lower.endsWith('.xml')) {
+          const text = await file.text();
+          try {
+            parseXmlConfig(text, state.fs);
+            state.xmlText = text; syncGuiFromXml(text); runPipeline();
+            showToast(`Loaded hardened XML config: ${file.name}`, 'success');
+          } catch (err) { showToast(err.message, 'error'); }
+          return;
+        }
+        const buf = await file.arrayBuffer();
+        const wav = parseWavBuffer(buf);
+        if (wav && wav.samples.length > 0) {
+          state.rawSignal = wav.samples; state.fs = wav.fs; state.fileName = file.name;
+          runPipeline();
+          showToast(`Parsed native RIFF/WAVE into float32 (${wav.fs} Hz)`, 'success');
+          return;
+        }
+        try {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          const ctx = new AudioCtx();
+          const decoded = await ctx.decodeAudioData(buf.slice(0));
+          state.rawSignal = new Float32Array(decoded.getChannelData(0));
+          state.fs = decoded.sampleRate; state.fileName = file.name;
+          ctx.close(); runPipeline();
+          showToast(`Decoded compressed audio at browser rate (${state.fs} Hz)`, 'info');
+        } catch (err) {
+          showToast('Could not decode audio file.', 'error');
+        }
+      }
+
+      function wireEvents() {
+        document.querySelectorAll('.tab-btn').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            state.activeTab = btn.getAttribute('data-tab');
+            document.querySelectorAll('.tab-btn').forEach((b) => b.classList.remove('active'));
+            btn.classList.add('active');
+            document.querySelectorAll('.tab-panel').forEach((p) => p.classList.add('hidden'));
+            document.getElementById(`panel-${state.activeTab}`).classList.remove('hidden');
+            requestAnimationFrame(renderAllVisible);
+          });
+        });
+
+        document.getElementById('wav-upload').addEventListener('change', (e) => { if (e.target.files?.[0]) handleFile(e.target.files[0]); e.target.value = ''; });
+        document.getElementById('xml-upload').addEventListener('change', (e) => { if (e.target.files?.[0]) handleFile(e.target.files[0]); e.target.value = ''; });
+        document.getElementById('preset-select').addEventListener('change', (e) => {
+          const p = generateSyntheticPreset(e.target.value);
+          state.rawSignal = p.samples; state.fs = p.fs; state.fileName = p.fileName;
+          runPipeline();
+          showToast(`Loaded preset: ${p.fileName}`, 'info');
+        });
+        document.getElementById('run-btn').addEventListener('click', () => {
+          state.xmlText = document.getElementById('cfg-xml-textarea').value;
+          runPipeline();
+          showToast('Pipeline re-executed.', 'success');
+        });
+        document.getElementById('export-csv-btn').addEventListener('click', exportCSV);
+        document.getElementById('export-csv-btn-2').addEventListener('click', exportCSV);
+
+        document.getElementById('spec-max-hz').addEventListener('input', (e) => { state.specMaxHz = parseInt(e.target.value, 10); document.getElementById('spec-max-hz-val').textContent = `${state.specMaxHz} Hz`; renderAllVisible(); });
+        document.getElementById('spec-db-min').addEventListener('input', (e) => { state.specDbMin = parseInt(e.target.value, 10); document.getElementById('spec-db-min-val').textContent = `${state.specDbMin} dB`; renderAllVisible(); });
+        document.getElementById('spec-db-max').addEventListener('input', (e) => { state.specDbMax = parseInt(e.target.value, 10); document.getElementById('spec-db-max-val').textContent = `${state.specDbMax} dB`; renderAllVisible(); });
+
+        ['canvas-spec-1', 'canvas-spec-2', 'canvas-spec-3'].forEach((id) => {
+          const c = document.getElementById(id);
+          c.addEventListener('mousemove', (e) => {
+            const box = c._plotBox; if (!box) return;
+            const rect = c.getBoundingClientRect(), mx = e.clientX - rect.left, my = e.clientY - rect.top;
+            if (mx < box.padL || mx > box.padL + box.plotW || my < box.padT || my > box.padT + box.plotH) return;
+            const fIdx = Math.min(box.spec.nFrames - 1, Math.max(0, Math.floor(((mx - box.padL) / box.plotW) * box.spec.nFrames)));
+            const bIdx = Math.min(box.maxBin, Math.max(0, Math.round((1 - (my - box.padT) / box.plotH) * box.maxBin)));
+            document.getElementById('spec-hover-readout').textContent = `t = ${box.spec.times[fIdx].toFixed(2)} s | f = ${box.spec.freqs[bIdx].toFixed(1)} Hz | ${box.spec.SxxDb[fIdx * box.spec.nBins + bIdx].toFixed(1)} dB`;
+          });
+        });
+
+        ['canvas-wave-1', 'canvas-wave-2', 'canvas-wave-3'].forEach((id, idx) => {
+          const c = document.getElementById(id);
+          c.addEventListener('mousemove', (e) => {
+            const box = c._waveBox; if (!box) return;
+            const rect = c.getBoundingClientRect(), mx = e.clientX - rect.left;
+            if (mx < box.padL || mx > box.padL + box.plotW) return;
+            const sIdx = Math.min(box.data.length - 1, Math.max(0, Math.floor(((mx - box.padL) / box.plotW) * box.data.length)));
+            document.getElementById('wave-hover-readout').textContent = `Track ${idx + 1} | Sample #${sIdx.toLocaleString()} (${(sIdx / state.fs).toFixed(3)} s) | Amp: ${box.data[sIdx].toFixed(4)}`;
+          });
+        });
+
+        document.querySelectorAll('.play-track-btn').forEach((btn) => {
+          btn.addEventListener('click', () => loadTrackIntoAudioPlayer(parseInt(btn.getAttribute('data-play'), 10), true));
+        });
+        document.getElementById('playback-speed').addEventListener('change', () => loadTrackIntoAudioPlayer(state.activeTrackNum, false));
+        document.getElementById('dl-wav-blob-btn').addEventListener('click', () => {
+          const data = state.tracks[`t${state.activeTrackNum}`]; if (!data) return;
+          const speed = parseFloat(document.getElementById('playback-speed').value) || 4;
+          const blob = encodeWavBlob(data, Math.round(state.fs * speed));
+          triggerDownload(blob, `${sanitizeOutputBase(state.cfg?.output_base)}_track${state.activeTrackNum}_${speed}x.wav`);
+        });
+
+        document.getElementById('dl-spec-btn').addEventListener('click', () => {
+          const ids = ['canvas-spec-1', 'canvas-spec-2', 'canvas-spec-3'];
+          exportStackedPNG(ids, `${sanitizeOutputBase(state.cfg?.output_base)}_spectrograms.png`);
+        });
+        document.getElementById('dl-wave-btn').addEventListener('click', () => {
+          exportStackedPNG(['canvas-wave-1', 'canvas-wave-2', 'canvas-wave-3'], `${sanitizeOutputBase(state.cfg?.output_base)}_comparative_validation.png`);
+        });
+
+        const syncInput = (elId, pTag, cTag, isOv) => {
+          const el = document.getElementById(elId);
+          el.addEventListener('input', () => {
+            if (isOv) document.getElementById('cfg-overlap-val').textContent = parseFloat(el.value).toFixed(3);
+            const ta = document.getElementById('cfg-xml-textarea');
+            ta.value = updateXmlTag(ta.value, pTag, cTag, el.value);
+            try { state.cfg = parseXmlConfig(ta.value, state.fs); drawBodeChart(); } catch (e) {}
+          });
+        };
+        syncInput('cfg-output-base', 'io', 'output_base', false);
+        syncInput('cfg-lpf', 'low_pass_filter', 'frequency_hz', false);
+        syncInput('cfg-lpf-order', 'low_pass_filter', 'order', false);
+        syncInput('cfg-wl', 'fft', 'window_length', false);
+        syncInput('cfg-wtype', 'fft', 'window_type', false);
+        syncInput('cfg-overlap', 'fft', 'overlap', true);
+
+        document.getElementById('cfg-xml-textarea').addEventListener('input', (e) => {
+          try { state.cfg = parseXmlConfig(e.target.value, state.fs); drawBodeChart(); } catch (err) {}
+        });
+        document.getElementById('apply-cfg-btn').addEventListener('click', () => {
+          state.xmlText = document.getElementById('cfg-xml-textarea').value;
+          syncGuiFromXml(state.xmlText); runPipeline();
+          showToast('Configuration applied and pipeline updated.', 'success');
+        });
+        document.getElementById('reset-cfg-btn').addEventListener('click', () => {
+          state.xmlText = DEFAULT_XML; syncGuiFromXml(DEFAULT_XML); runPipeline();
+          showToast('Reset to v2.0 default bioacoustics.conf.', 'info');
+        });
+        document.getElementById('export-xml-btn').addEventListener('click', () => {
+          triggerDownload(new Blob([document.getElementById('cfg-xml-textarea').value], { type: 'application/xml;charset=utf-8' }), 'bioacoustics.conf');
+        });
+
+        let dragDepth = 0; const overlay = document.getElementById('drop-overlay');
+        window.addEventListener('dragenter', (e) => { e.preventDefault(); dragDepth++; overlay.classList.remove('hidden'); });
+        window.addEventListener('dragover', (e) => e.preventDefault());
+        window.addEventListener('dragleave', () => { dragDepth = Math.max(0, dragDepth - 1); if (dragDepth === 0) overlay.classList.add('hidden'); });
+        window.addEventListener('drop', (e) => { e.preventDefault(); dragDepth = 0; overlay.classList.add('hidden'); if (e.dataTransfer?.files?.[0]) handleFile(e.dataTransfer.files[0]); });
+        let rt = null; window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(renderAllVisible, 80); });
+      }
+
+      window.addEventListener('DOMContentLoaded', () => {
+        wireEvents();
+        syncGuiFromXml(DEFAULT_XML);
+        const initial = generateSyntheticPreset('elephant');
+        state.rawSignal = initial.samples; state.fs = initial.fs; state.fileName = initial.fileName;
+        runPipeline();
+      });
+    })();
+  </script>
+</body>
+</html>

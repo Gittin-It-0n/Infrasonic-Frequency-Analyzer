@@ -1,151 +1,26 @@
-In WAV files, audio is captured as discrete pressure measurements over time (samples). Because the sample rate (fs) for this track is 2000 Hz, 1 second of audio contains exactly 2000 individual samples.
+# Infrasonic Frequency Analyzer — Technical Architecture (v2.0)
 
-When R reads these samples, they are represented as integers up to ±32768 (for 16-bit audio). The code scales these numbers down by dividing by 32768, converting them into standard floating-point values between -1.0 and 1.0. A value of 0.0 represents absolute silence (no membrane displacement), while 1.0 or -1.0 represents the maximum possible physical volume limit of the microphone before digital clipping occurs.
+## What Changed in v2.0
+Version 2.0 removes the theoretical Track 4 (Harmonic Resonance Reconstruction) and the legacy Phase 4 unscaled linear band-averaging matrix (`t1_raw_0_to_50Hz`, etc.) and addresses four security, performance, and statistical review findings across both the Python desktop pipeline (`bioacoustics_pipeline.py`) and the browser port (`infrasonic_frequency_analyzer.html`).
 
-When the script runs stats::fft(segment), it performs a mathematical operation that matches the 1-second block of time samples against a series of perfect, repeating sine and cosine waves.
+---
 
-Because the window size (N) is exactly 2000 samples long for that second, the FFT outputs exactly 2000 complex numbers. Each number represents a specific frequency component, spaced evenly across the spectrum.
+## 1. Memory Safety & DoS Mitigation (`float32` + SOS IIR + Overlap-Add FIR)
+- **32-Bit Floating-Point Ingestion:** Audio is ingested directly as `float32` instead of `float64`, cutting peak RAM usage in half while preserving ~144 dB of dynamic range—well beyond 16-bit and 24-bit bioacoustic field recorders.
+- **Zero-Phase SOS Butterworth Low-Pass Filter:** Full-signal FFT zeroing (`np.fft.rfft(data)`) required contiguous multi-gigabyte allocations on long, high-sample-rate recordings (e.g., 1-hour 192 kHz WAVs). Track 2 now uses an 8th-order Butterworth IIR filter factored into Second-Order Sections (`scipy.signal.butter(..., output='sos')` with `sosfiltfilt`), operating in $O(N)$ time and $O(1)$ working memory with zero phase distortion.
+- **Overlap-Add FIR Filtering:** Track 3 (Infrasonic EQ) applies `firwin2` linear-phase FIR taps via overlap-add convolution (`scipy.signal.oaconvolve` in Python; fixed-block overlap-add in JavaScript), bounding memory usage regardless of recording duration.
 
-    The Nyquist Limit: Digital audio can onnly track frequencies up to exactly half of the sample rate (fs/2). With a 2000 Hz sample rate, your upper limit is 1000 Hz. The second half of the FFT output is a mirror image of the first half, so the script immediately discards it using [1:(fs/2)], leaving exactly 1000 independent frequency bins.
+## 2. Configuration & Path Security
+- **XML Bomb Protection:** `bioacoustics_pipeline.py` replaces Python's stdlib `xml.etree.ElementTree` with `defusedxml.ElementTree` and enforces a 256 KB config size ceiling to block Billion Laughs entity expansion attacks. The HTML port rejects `<!DOCTYPE` and `<!ENTITY` declarations before invoking `DOMParser`.
+- **Path Traversal Containment:** All paths read from `bioacoustics.conf` or CLI flags (`--config`, `--input`) are canonicalized with `os.path.realpath(os.path.abspath(...))` and verified against the workspace root using `os.path.commonpath`. Output filenames (`output_base`) are stripped to safe basename characters.
 
-    Bin Resolution: Because there are  1000 bins spread evenly between 0 Hz and 1000 Hz, each individual bin represents exactly 1 Hz of bandwidth. Bin #1 holds the energy for 1 Hz, Bin #50 holds the energy for 50 Hz, and Bin #1000 holds the energy for 1000 Hz.
+## 3. Honest Sample-Rate & Playback Handling in the Web Port
+- **DSP Analysis:** Native RIFF/WAVE binary parsing extracts PCM (8/16/24/32-bit) and IEEE Float samples at their exact recorded sample rate (e.g., `2000 Hz`, Nyquist `1000 Hz`) without calling `AudioContext.decodeAudioData`.
+- **Audio Playback:** Browsers resample Web Audio `AudioContext` buffers to the hardware output rate (typically 44.1 kHz or 48 kHz). To avoid hidden `AudioContext` resampling, the web port encodes each processed `Float32Array` track into a standard 16-bit PCM WAV `Blob` URL played via a native HTML5 `<audio>` element. Infrasonic audition speed-ups (4×, 8×, 12×) adjust the WAV header sample rate explicitly so sub-20 Hz rumbles become audible on standard speakers.
 
-If an elephant, in this case,  produces a deep, powerful rumble, that specific column value might jump from 0.001 (background noise floor) up to 0.085 or higher, signaling that the low-frequency wave energy suddenly surged to 8.5% of the system's maximum structural headroom
-
-```
-. Ingestion and Amplitude Scaling
-
-The raw audio data is ingested as discrete pressure measurements (samples) sampled at a rate (fs) of 2000 Hz. For any given 1-second analysis window, the segment contains exactly 2000 individual samples.
-
-Because standard 16-bit audio formats store these samples as large integers ranging up to ±32768, the processing script normalizes the vector by dividing all values by 32768. This maps the audio data onto a standard linear floating-point scale between -1.0 and 1.0, where 0.0 represents absolute digital silence and ±1.0 represents the maximum structural headroom limit of the recording hardware before digital clipping occurs.
-2. Time-Domain to Frequency-Domain Transformation
-
-The normalized 1-second segment of 2000 samples is processed via stats::fft(), which computes the discrete Fourier transform. This operation decomposes the complex time-domain waveform by correlating it against a series of sine and cosine basis functions.
-
-Because the analysis window length (N) is 2000 samples, the FFT output contains exactly 2000 complex numbers representing the frequency spectrum.
-
-    The Nyquist Frequency Boundary: Digital signal processing limits the detectable frequency spectrum to exactly half of the sample rate (fs/2). With an fs of 2000 Hz, the upper physical limit is 1000 Hz. The second half of the FFT output array consists of symmetrical mirror spectral values and is discarded using the subset bracket [1:(fs/2)], leaving exactly 1000 independent bins.
-
-    Spectral Resolution: Spreading 1000 discrete bins evenly across a 0 to 1000 Hz spectrum yields a fixed bin resolution where each index represents exactly a 1 Hz bandwidth increment (Bin 1 corresponds to 1 Hz, Bin 50 to 50 Hz, and so on).
-
-3. Energy Magnitude Normalization
-
-The raw complex numbers returned by the FFT preserve both phase and magnitude. To isolate the physical energy, the script takes the absolute value (abs()) of the complex array, calculating the Euclidean distance from zero to yield raw amplitude magnitudes.
-
-This raw magnitude scales linearly with the window length (N). To ensure the output reflects true physical scale independent of window size, the array is divided by the length of the segment (current_wl). This normalization ensures that a pure sine wave with a peak amplitude of 0.5 in the time domain resolves to a value of exactly 0.5 in its corresponding frequency bin.
-4. Sub-Acoustic Band Integration (Binning)
-
-Once the normalized 1000-point frequency vector is established, the script aggregates the 1 Hz bins into specific sub-acoustic target ranges using logical arrays:
-R
-
-energy_0_to_50Hz = mean(fft_t1[freqs >= 0 & freqs < 50])
-
-For the 0–50 Hz band, the script isolates the first 50 bins (0 Hz to 49 Hz) and calculates the mathematical mean of their normalized magnitudes.
-Interpretation of Output Values
-
-The final values written to the tracking matrix represent an absolute linear amplitude ratio, rather than a logarithmic decibel scale (dB).
-
-A value of 0.0125 in the t1_raw_0_to_50Hz column indicates that, averaged across that specific 1-second window, the acoustic energy contained within the 0 to 50 Hz frequency band possessed an average wave amplitude equal to 1.25% of the total digital capacity of the recording system. A significant acoustic event within this band causes a distinct linear surge in the localized mean value relative to the ambient background noise floor.
-```
-
-```
-The Discrete Fourier Transform (DFT)—which the Fast Fourier Transform (FFT) computes via an optimized, computationally efficient O(NlogN) algorithm—is mathematically defined by the following forward transform equation:
-Xk​=n=0∑N−1​xn​⋅e−i2πkn/N
-
-For restoring the time-domain signal from the frequency domain components, the Inverse Discrete Fourier Transform (IDFT) equation is used:
-xn​=N1​k=0∑N−1​Xk​⋅ei2πkn/N
-Variable Definitions
-
-    N: The total number of discrete data samples in the analysis window (in the specific audio data script, N=2000).
-
-    n: The time-domain sample index, where n∈{0,1,2,…,N−1}.
-
-    xn​: The raw input value at time index n (the normalized, floating-point amplitude of the audio waveform).
-
-    k: The frequency-domain bin index, where k∈{0,1,2,…,N−1}.
-
-    Xk​: The resulting complex number output for frequency bin k, containing both real and imaginary components that represent amplitude and phase.
-
-    e: The base of the natural logarithm (Euler's number).
-
-    i: The imaginary unit, defined by i2=−1.
-
-Mathematical Mechanics of the Equation
-
-The equation operates by projecting the time-domain signal onto a series of orthogonal complex exponential functions.
-
-Using Euler's formula (e−iθ=cosθ−isinθ), the forward transform can be expanded directly into real trigonometric components:
-Xk​=n=0∑N−1​xn​⋅[cos(N2πkn​)−isin(N2πkn​)]
-
-This expansion demonstrates exactly how the raw values are generated:
-
-    Correlation: For every discrete frequency bin k, the input signal xn​ is multiplied element-wise by a cosine wave (the real part) and a sine wave (the imaginary part) oscillating at a frequency proportional to k.
-
-    Summation: The products are summed across the entire window length from 0 to N−1.
-
-    Magnitude Extraction: The resulting complex number Xk​=Realk​+i⋅Imagk​ is what stats::fft() returns. To find the absolute linear energy magnitude used in the tracking matrix, the script computes the Euclidean distance (the absolute value) of that complex point:
-
-∣Xk​∣=Realk2​+Imagk2​​
-```
-# Addition to final to account for FFT variance
-Enchanced tracking matrix for sample rate correction:
-```
-# Metadata calculation for spectral verification
-raw_matrix_list[[length(raw_matrix_list) + 1]] <- data.table(
-    timestamp_seconds = t,
-    sampling_rate_fs  = fs,
-    window_length_n   = current_wl,
-    bin_width_hz      = fs / current_wl
-)
-```
-
-Frequency and Resolution Parameters
-
-Frequency Range (Nyquist Limit): The maximum detectable frequency is defined by the Nyquist–Shannon sampling theorem as exactly one-half of the sampling rate (Fs​/2). Consequently, given a sampling rate of Fs​=2000 Hz, the analysis is limited to a maximum frequency of 1000 Hz.
-
-Frequency Resolution (Bin Width): This parameter represents the spectral "grain size" of the analysis, dictating the precision with which individual frequency components can be isolated. It is defined as:
-Bin Width (Hz)=NFs​​
-
-Where Fs​ represents the sampling rate and N represents the window length in samples.
-The Time-Frequency Trade-off
-
-The precision of the analysis is subject to the Gabor limit (the Time-Frequency Uncertainty Principle), which mandates an inverse relationship between temporal and spectral resolution:
-
-    Extended Window Length (N): Enhances frequency resolution (narrower bin widths), facilitating the isolation of discrete spectral peaks at the cost of temporal precision.
-
-    Reduced Window Length (N): Enhances temporal resolution, permitting the precise localization of transient acoustic events, at the cost of spectral precision (increased bin widths).
-
-Analytical Metadata Integration
-
-To maintain rigorous scientific documentation of the precision for each sampled window, the following parameters should be computed and appended to the primary data matrix:
-R
-```
-# Metadata calculation for spectral verification
-raw_matrix_list[[length(raw_matrix_list) + 1]] <- data.table(
-    timestamp_seconds = t,
-    sampling_rate_fs  = fs,
-    window_length_n   = current_wl,
-    bin_width_hz      = fs / current_wl
-)
-```
-Integrating these variables directly into the resultant dataset provides an empirical validation of the analytical granularity maintained throughout the duration of the recording, ensuring consistency across disparate acoustic segments.
-
-
-This needs to go into 060 and test 061:
-```
-# ==============================================================================
-# DIAGNOSTIC: RAW WAVEFORM
-# ==============================================================================
-cat("[-] Generating isolated raw diagnostic plot...\n")
-
-# Using the pre-normalized raw signal from Phase 2
-png(filename = "raw_waveform.png", width = 1600, height = 600, res = 150)
-
-plot(track1_master_norm, type = "l", col = "black", 
-     main = "Baseline Data: Raw Audio Baseline (Unprocessed)", 
-     xlab = "Sample Index", ylab = "Normalized Amplitude")
-
-dev.off()
-cat("[+] Isolated raw plot generated: 'raw_waveform.png'\n")
-```
-
+## 4. Amplitude-Invariant Spectral Shape Clustering (Replacing Legacy Phase 4)
+Clustering on raw linear band energy (`0–50 Hz`) separates loud and quiet recordings of the *same* animal rather than distinguishing acoustic structure or individual subjects. Version 2.0 extracts per-second spectral shape features from Track 3:
+1. **Frame RMS Normalization:** Each 1-second analysis window is normalized to unit RMS before FFT projection so absolute volume (e.g., 70 dB vs. 90 dB) does not distort feature geometry.
+2. **Infrasonic Mel-Frequency Cepstral Coefficients (`mfcc_1`–`mfcc_12`):** Computed across a 24-band triangular Mel filterbank spanning `0 Hz` to `min(500 Hz, Nyquist)` using Type-II DCT, **excluding `C0` (log-energy)** to maintain strict amplitude invariance.
+3. **Pitch & Spectral Moments:** Fundamental frequency (`f0_pitch_hz`) via normalized autocorrelation (`5–120 Hz`), plus `spectral_centroid_hz`, `spectral_bandwidth_hz`, and `spectral_rolloff85_hz`.
+4. **Unsupervised Clustering & Drift:** SVD PCA (`PC1`, `PC2`) and Ward hierarchical clustering run on the Z-scored `mfcc_1`–`mfcc_12` vectors, while continuous-time OLS regression tracks spectral centroid drift over time.

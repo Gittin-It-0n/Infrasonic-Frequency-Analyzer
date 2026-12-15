@@ -1,6 +1,225 @@
-numpy>=1.24.0
-scipy>=1.11.0
-pandas>=2.0.0
-soundfile>=0.12.1
-matplotlib>=3.7.0
-defusedxml>=0.7.1
+================================================================================
+INFRASONIC FREQUENCY ANALYZER (v2.0) — SYSTEM, INPUT & WORKFLOW REQUIREMENTS
+================================================================================
+Repository: https://github.com/Gittin-It-0n/Infrasonic-Frequency-Analyzer
+
+Browser Web App  : infrasonic_frequency_analyzer.html
+Python CLI Engine: bioacoustics_pipeline.py (+ bioacoustics.conf)
+
+--------------------------------------------------------------------------------
+
+1. INPUT AUDIO FILE TYPES, SAMPLE RATES & SIZE REQUIREMENTS
+
+--------------------------------------------------------------------------------
+
+1.1 Supported Formats and Basic Information
+- Recommended format (both tools): Uncompressed WAV (RIFF/WAVE), mono,
+    16-bit or 24-bit integer PCM, or 32-bit IEEE Float.
+  
+Python CLI:
+      Allowed extensions: .wav, .flac, .ogg, .aiff, .aif
+      Stereo/multi-channel files automatically extract Channel 0 (left).
+      All audio is ingested directly as 32-bit float (float32), providing
+      ~144 dB of dynamic range at half the memory footprint of float64.
+
+  Browser App:
+  - Uncompressed .wav files (8/16/24/32-bit PCM and 32/64-bit IEEE Float)
+    are parsed directly via a native binary RIFF/WAVE reader into float32,
+    preserving the exact original sample rate (e.g., 2000 Hz) for DSP
+    analysis without Web Audio API resampling.
+  - Compressed formats (.mp3, .ogg, .flac, .m4a) fall back to the browser's
+    AudioContext.decodeAudioData(), which resamples to your OS audio rate
+    (typically 44100 Hz or 48000 Hz).
+  - Playback uses dynamically encoded 16-bit PCM WAV Blobs in a native
+      HTML5 audio bypassing Web Audio resampling.
+  - Privacy: 100% local client-side DSP; audio files never leave your device.
+  - Network: No backend required. An internet connection is only needed to
+    fetch the Tailwind CSS stylesheet from cdn.tailwindcss.com for styling;
+    all DSP math, plotting, CSV/PNG/WAV exports, and XML parsing run locally.
+  - Security: Uploaded or edited XML configs are capped at 256 KB and checked
+    to reject `!DOCTYPE` and `!ENTITY` declarations before DOMParser runs.
+
+1.2 Sample Rate & Frequency Resolution
+
+  - Optimal for infrasound (1-20 Hz) and low-frequency harmonics (0-500 Hz):
+    2000 Hz sample rate (Nyquist limit = 1000 Hz; 1 Hz bin width per 1 s)
+    or 4000-8000 Hz if capturing higher overtones.
+  - High-rate recordings (44.1 kHz, 48 kHz, 96 kHz, 192 kHz):
+    Supported in Python via O(N) zero-phase SOS Butterworth IIR filtering
+    and overlap-add FIR convolution, but downsampling to 2000-4000 Hz
+    greatly reduces file size, disk usage, and browser render time.
+
+1.3 Duration & File Size Guidelines
+
+  - Minimum clip duration:
+      >= 1 second  : Required for 1-second windowed spectral feature extraction
+      >= 3 seconds : Required for SVD PCA and Ward clustering (or >= n_clusters)
+      >= 5 seconds : Required for continuous-time centroid drift OLS p-value
+  - Recommended clip length & memory footprint (3 float32 tracks in RAM):
+      At 2000 Hz : ~24 KB/sec (~1.4 MB/min) — browser handles 10 s to 10+ min
+                   effortlessly.
+      At 48000 Hz: ~576 KB/sec (~34.6 MB/min) — keep browser clips under
+                   ~50-100 MB (about 1-3 minutes); use the local Python CLI
+                   for longer or higher-sample-rate recordings.
+  - XML config size ceiling: bioacoustics.conf must be <= 256 KB (262,144 B).
+
+
+1.4 Recommended Audio Preparation Tool: Audacity (FOSS, Cross-Platform)
+  Audacity (https://www.audacityteam.org/) is the free, open-source audio
+  editor used to prepare test recordings for this project and runs natively
+  on Linux, Windows, and macOS.
+
+  Quick prep workflow in Audacity:
+    1. Open your raw field or sensor recording (File > Open).
+    2. Trim to the target event window (ideally 10-120 seconds) using the
+       Selection Tool and Edit > Remove Special > Trim Audio.
+    3. (Optional) Convert stereo to mono: Tracks > Mix > Mix Stereo Down to
+       Mono. (If left stereo, the pipeline uses the left channel.)
+    4. Downsample for infrasonic analysis: Tracks > Resample... -> enter
+       2000 Hz (or 4000 Hz). Set Project Sample Rate to match if prompted.
+    5. Export: File > Export Audio > Format: WAV (Microsoft), Encoding:
+       Signed 16-bit PCM or 32-bit float -> save into your workspace folder.
+
+--------------------------------------------------------------------------------
+2. BROWSER WEB APP REQUIREMENTS (infrasonic_frequency_analyzer.html)
+--------------------------------------------------------------------------------
+  - Runtime: Any modern browser (Firefox, Chrome/Chromium, Edge, Safari) with
+    JavaScript, HTML5 Canvas, and HTML5 audio enabled.
+
+--------------------------------------------------------------------------------
+3. LOCAL PYTHON SETUP REQUIREMENTS (bioacoustics_pipeline.py)
+--------------------------------------------------------------------------------
+
+3.1 System Prerequisites
+- Python 3.9 or newer (Python 3.10 - 3.12 recommended).
+- libsndfile shared library (required by the Python soundfile package):
+      - Debian / Ubuntu / Ubuntu Studio: sudo apt install libsndfile1
+      - Fedora / RHEL                  : sudo dnf install libsndfile
+      - Arch Linux                     : sudo pacman -S libsndfile
+      - Windows / macOS                : Usually bundled in the pip wheel.
+
+3.2 Python Package Dependencies (from requirements.txt)
+  - numpy>=1.24.0      : float32 array math, FFT/rfft, SVD PCA
+  - scipy>=1.11.0      : Butterworth SOS IIR, firwin2, oaconvolve, DCT-II,
+                         Ward hierarchical clustering, OLS linregress
+  - pandas>=2.0.0      : Tabular feature matrix assembly and CSV export
+  - soundfile>=0.12.1  : Native float32 WAV/FLAC/OGG/AIFF ingestion
+  - matplotlib>=3.7.0  : 150 DPI comparative waveforms & Inferno spectrograms
+  - defusedxml>=0.7.1  : Hardened XML parsing (blocks Billion Laughs DoS)
+
+3.3 Virtual Environment Setup & Execution
+  Linux / macOS:
+    git clone https://github.com/Gittin-It-0n/Infrasonic-Frequency-Analyzer
+    cd Infrasonic-Frequency-Analyzer
+    python3 -m venv .venv
+    source .venv/bin/activate
+    pip install --upgrade pip
+    pip install -r requirements.txt
+
+
+
+  Windows (PowerShell):
+    git clone https://github.com/Gittin-It-0n/Infrasonic-Frequency-Analyzer
+    cd Infrasonic-Frequency-Analyzer
+    python -m venv .venv
+    .\.venv\Scripts\Activate.ps1
+    pip install --upgrade pip
+    pip install -r requirements.txt
+
+  Running the Pipeline:
+    python3 bioacoustics_pipeline.py \
+      -c bioacoustics.conf \
+      -i AfricanForestElephants.wav \
+      -o 2026-12-14T201500Z_AfricanForestElephants \
+      -w /path/to/workspace
+
+
+
+  CLI Arguments:
+    -c, --config    Path to XML config (default: bioacoustics.conf)
+    -i, --input     Override <input_wav> from XML config
+    -o, --output    Override <output_base> stem for output filenames
+    -w, --workspace Allowed root directory for path containment (default: cwd)
+
+--------------------------------------------------------------------------------
+4. INPUT / OUTPUT DIRECTORY STRUCTURE & FORMATTING LOGIC
+--------------------------------------------------------------------------------
+
+4.1 Workspace Security & Path Containment
+  To prevent path traversal attacks via untrusted XML configs, every file path
+  passed via -c, -i, or <input_wav> is canonicalized using os.path.realpath()
+  and verified with os.path.commonpath() to stay strictly inside --workspace.
+  Paths containing escaping "../" segments or external symlinks are rejected.
+  The output stem (<output_base> or -o) is sanitized to [A-Za-z0-9._-] with
+  any directory separators and leading dots stripped.
+
+4.2 Generated Outputs (Written to Workspace Root)
+  Each run produces three standardized files prefixed by <output_base>:
+    1. <output_base>_comparative_validation.png
+         3-panel time-domain waveform comparison (150 DPI):
+           - Track 1: Empirical Baseline (Raw float32)
+           - Track 2: Zero-Phase SOS Butterworth LPF (configurable order/Hz)
+           - Track 3: Biological Perception Model (Odd Type-I Overlap-Add FIR)
+    2. <output_base>_spectrograms.png
+         3-panel Inferno STFT spectrograms (150 DPI, 0 to max_freq_hz,
+         default 500 Hz, 10*log10(Sxx + 1e-10) dB scale).
+    3. <output_base>_spectral_shape.csv
+         Structured 1-second windowed feature & clustering matrix ready for
+         database ingestion, R/Python notebooks, or spreadsheet collation.
+
+  Tip for Server / Batch Collation:
+    Pass an ISO-8601 timestamped prefix via -o (or dedicate a per-run folder
+    via -w), e.g.:
+      runs/2026-12-14T201500Z_siteA/
+        2026-12-14T201500Z_siteA_comparative_validation.png
+        2026-12-14T201500Z_siteA_spectrograms.png
+        2026-12-14T201500Z_siteA_spectral_shape.csv
+
+4.3 CSV Formatting Logic & Column Schema (<output_base>_spectral_shape.csv)
+  Rows represent contiguous 1-second windows extracted from Track 3 (EQ):
+    - timestamp_seconds      : Integer second index (0, 1, 2, ...)
+    - sampling_rate_fs       : Native audio sample rate in Hz
+    - f0_pitch_hz            : Fundamental pitch estimate (Hz) via normalized
+                               autocorrelation across [f0_min_hz, f0_max_hz]
+                               (0.0 when below periodicity threshold / unvoiced)
+    - spectral_centroid_hz   : Center of mass of the power spectrum (Hz)
+    - spectral_bandwidth_hz  : Spectral spread around the centroid (Hz)
+    - spectral_rolloff85_hz  : Frequency below which 85% of spectral energy lies
+    - mfcc_1 .. mfcc_12      : Amplitude-invariant Mel-Frequency Cepstral
+                               Coefficients (24 Mel bands across 0-max_freq_hz;
+                               frames are RMS-normalized and C0 energy is
+                               dropped so 70 dB and 90 dB calls with the same
+                               timbre share the same cepstral vector)
+    - PC1, PC2               : Top two SVD principal components of Z-scored
+                               MFCC 1..12 (present when duration >= n_clusters)
+    - spectral_shape_cluster : Ward hierarchical cluster ID (1..n_clusters)
+    - centroid_drift_r       : Pearson correlation of centroid vs. time
+    - centroid_drift_p_value : Two-tailed OLS p-value for spectral centroid
+                               drift over time (present when duration >= 5 s)
+
+--------------------------------------------------------------------------------
+5. FUTURE ANALYSIS POTENTIAL (CLUSTERING & EXPANDED DATA POINTS)
+--------------------------------------------------------------------------------
+
+  Because v2.0 exports amplitude-invariant spectral-shape vectors (MFCC 1-12)
+  alongside pitch contours and spectral moments in a flat, consistent CSV
+  schema, the outputs can feed directly into multi-recording research pipelines:
+  - Individual Subject & Dialect Identification (Bioacoustics):
+      Combine <output_base>_spectral_shape.csv files across field sessions and
+      train supervised or density-based models (HDBSCAN, UMAP, GMM, Random
+      Forest, or SVM) on mfcc_1..mfcc_12 + f0_pitch_hz to separate individual
+      elephants, crocodilians, or regional vocal dialects regardless of
+      distance-to-microphone loudness variations.
+  - Behavioral & Environmental Correlation:
+      Join per-second cluster transitions, F0 pitch modulation, and centroid
+      drift p-values against external time-series logs (GPS collars, weather/
+      barometric pressure, seismic arrays, or camera-trap timestamps).
+  - Industrial, Infrastructure & Geophysical Fingerprinting:
+      Establish baseline MFCC + spectral-centroid signatures for turbines,
+      bridges, HVAC systems, pipelines, or volcanic/tectonic tremors. New
+      harmonic wear, resonance shifts, or structural anomalies surface as
+      outlier clusters or statistically significant centroid drift (p < 0.05).
+  - Database & Automated Pipeline Integration:
+      Ingest ISO-timestamped CSVs into SQLite, DuckDB, or PostgreSQL keyed by
+      recording ID, site, and UTC timestamp to support longitudinal dashboards,
+      cross-site clustering, and automated anomaly alerts on headless servers.

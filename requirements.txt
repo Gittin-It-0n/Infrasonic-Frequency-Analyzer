@@ -7,9 +7,7 @@ Browser Web App  : infrasonic_frequency_analyzer.html
 Python CLI Engine: bioacoustics_pipeline.py (+ bioacoustics.conf)
 
 --------------------------------------------------------------------------------
-
 1. INPUT AUDIO FILE TYPES, SAMPLE RATES & SIZE REQUIREMENTS
-
 --------------------------------------------------------------------------------
 
 1.1 Supported Formats and Basic Information
